@@ -1,4 +1,4 @@
-package org.watermedia.api.codecs.encoders;
+package org.watermedia.ffmpeg;
 
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
@@ -33,7 +33,7 @@ import org.watermedia.api.codecs.Encoder;
 import org.watermedia.api.codecs.VideoCodec;
 import org.watermedia.api.util.PixelFormat;
 import org.watermedia.tools.DataTool;
-import org.watermedia.tools.FFTool;
+import org.watermedia.ffmpeg.FFTool;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -482,7 +482,7 @@ public final class FFEncoder extends Encoder {
     // UTILITY
     // ==========================================================================
     // THE FFMPEG MUXER OF A CONTAINER, OR NULL FOR THE HOUSE-MADE AND DECODE-ONLY ONES
-    static String muxer(final Container container) {
+    public static String muxer(final Container container) {
         return switch (container) {
             case MP4 -> "mp4";
             case MOV -> "mov";
@@ -495,12 +495,12 @@ public final class FFEncoder extends Encoder {
         };
     }
 
-    static boolean faststart(final Container container) {
+    public static boolean faststart(final Container container) {
         return container == Container.MP4 || container == Container.MOV || container == Container.M4A;
     }
 
     // SOFTWARE ENCODERS IN PREFERENCE ORDER; THE GPL ONES ONLY EXIST IN THE GPL NATIVES
-    static String[] software(final VideoCodec codec) {
+    public static String[] software(final VideoCodec codec) {
         return switch (codec) {
             case H264 -> new String[] { "libx264", "libopenh264" };
             case HEVC -> new String[] { "libx265", "libkvazaar" };
@@ -512,7 +512,7 @@ public final class FFEncoder extends Encoder {
         };
     }
 
-    static String[] software(final AudioCodec codec) {
+    public static String[] software(final AudioCodec codec) {
         return switch (codec) {
             case PCM -> new String[] { "pcm_s16le" };
             case OPUS -> new String[] { "libopus" };
@@ -522,7 +522,7 @@ public final class FFEncoder extends Encoder {
         };
     }
 
-    static AVCodec encoder(final String codec, final String[] names) throws IOException {
+    public static AVCodec encoder(final String codec, final String[] names) throws IOException {
         for (final String name: names) {
             final AVCodec found = avcodec.avcodec_find_encoder_by_name(name);
             if (!FFTool.isNull(found)) return found;
@@ -531,7 +531,7 @@ public final class FFEncoder extends Encoder {
     }
 
     // SAMPLE RATE: THE INPUT'S WHEN TAKEN, ELSE THE CLOSEST ABOVE IT (OPUS GOES TO 48 KHZ), ELSE THE HIGHEST
-    static int rate(final int[] rates, final int wanted) {
+    public static int rate(final int[] rates, final int wanted) {
         if (rates.length == 0) return wanted;
         int rate = -1;
         int highest = 0;
@@ -543,7 +543,7 @@ public final class FFEncoder extends Encoder {
     }
 
     // READS ONE INTEGER LIST OF avcodec_get_supported_config; EMPTY WHEN THE CODEC TAKES ANY VALUE
-    static int[] supported(final AVCodecContext context, final AVCodec codec, final int config) {
+    public static int[] supported(final AVCodecContext context, final AVCodec codec, final int config) {
         try (final PointerPointer<Pointer> list = new PointerPointer<>(1); final IntPointer count = new IntPointer(1)) {
             final int found = avcodec.avcodec_get_supported_config(context, codec, config, 0, list, count);
             final Pointer values = list.get(0);

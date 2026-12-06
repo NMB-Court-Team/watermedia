@@ -77,6 +77,61 @@ dependencies {
     ['base', 'graphics'].each { module -> compileOnlyApi "org.openjfx:javafx-$module:$javafx_version:$javafxHost" }
 }
 
+import java.security.MessageDigest
+import java.util.HexFormat
+
+// ==== EMBEDDED BINDINGS ====
+// THE FFMPEG AND JAVACPP BINDINGS RIDE AS PLAIN RESOURCES OF THIS JAR, NEVER ON THE SHARED CLASS PATH: ANOTHER MOD MAY SHIP
+// ITS OWN UNRELOCATED org.bytedeco.*, AND A SINGLE CLASS LOADER RESOLVES THAT NAME TO WHICHEVER JAR COMES FIRST. Backend
+// EXTRACTS THESE AND LOADS THEM IN A CLASS LOADER OF THEIR OWN (SEE org.watermedia.internal.ffmpeg.Backend)
+def javacppPlatforms = ['windows-x86_64', 'linux-x86_64', 'linux-arm64', 'macosx-x86_64', 'macosx-arm64']
+configurations {
+    embeddedBindings { transitive = false }
+    embeddedNatives { transitive = false }
+}
+dependencies {
+    embeddedBindings files('binaries/libs/ffmpeg-' + ffmpeg_version + '.jar')
+    embeddedBindings "org.bytedeco:javacpp:$javacppVersion"
+    javacppPlatforms.each { platform -> embeddedNatives "org.bytedeco:javacpp:$javacppVersion:$platform" }
+}
+def embeddedBindings = tasks.register('embeddedBindings') {
+    group = 'build'
+    description = 'Assembles the FFmpeg and JavaCPP bindings the isolated loader reads as plain jar resources'
+    def output = layout.buildDirectory.dir('embedded')
+    def bindings = configurations.embeddedBindings
+    def natives = configurations.embeddedNatives
+    inputs.files(bindings, natives)
+    inputs.property('version', ffmpeg_version)
+    outputs.dir(output)
+    doLast {
+        def directory = output.get().asFile
+        directory.deleteDir()
+        def sha256 = { File file -> HexFormat.of().formatHex(MessageDigest.getInstance('SHA-256').digest(file.bytes)) }
+        // THE API JARS: THE IMPLEMENTATION LOADS FROM THEM AND NOTHING ELSE PROVIDES org.bytedeco
+        def libs = new File(directory, 'META-INF/watermedia/bytedeco')
+        libs.mkdirs()
+        def manifest = new StringBuilder("version=$ffmpeg_version\n")
+        bindings.files.sort { it.name }.each { file ->
+            new File(libs, file.name).bytes = file.bytes
+            manifest << "${file.name}.sha256=${sha256(file)}\n"
+        }
+        new File(libs, 'manifest.properties').setText(manifest.toString(), 'UTF-8')
+        // JAVACPP'S OWN NATIVE, PER PLATFORM: THE RELEASE JAR MUST NOT DEPEND ON ANOTHER MOD CARRYING IT
+        def nativesDir = new File(directory, 'META-INF/watermedia/javacpp')
+        nativesDir.mkdirs()
+        def nativeManifest = new StringBuilder()
+        ['windows': 'windows-x86_64', 'linux': 'linux-x86_64', 'linux-arm64': 'linux-arm64',
+         'macos': 'macosx-x86_64', 'macos-arm64': 'macosx-arm64'].each { classifier, platform ->
+            def file = natives.files.find { it.name == "javacpp-${javacppVersion}-${platform}.jar" }
+            if (file == null) throw new GradleException("Missing the JavaCPP native package for $platform")
+            new File(nativesDir, file.name).bytes = file.bytes
+            nativeManifest << "${classifier}=${file.name}\n"
+            nativeManifest << "${file.name}.sha256=${sha256(file)}\n"
+        }
+        new File(nativesDir, 'manifest.properties').setText(nativeManifest.toString(), 'UTF-8')
+    }
+}
+
 test {
     maxHeapSize = test_max_heap
     // THE TESTS LOAD THE LWJGL AND FFMPEG NATIVES FROM THE CLASSPATH, AS THE APP DOES
@@ -175,8 +230,8 @@ processResources {
 // THE BINARIES CLASSES SHIP ONLY IN THE BINARIES JAR
 jar {
     manifest.attributes 'Main-Class': mainclass
-    from { configurations.include.collect { zipTree(it) } }
-    // JAVACPP CHECKS THE FFMPEG PRESET VERSION AGAINST ITS OWN THROUGH THEIR pom.properties, SO ONLY THOSE STAY
+    // THE BINDINGS RIDE AS PLAIN RESOURCES AND THE ISOLATED LOADER READS THEM FROM HERE, SO NO OTHER JAR CAN ANSWER FOR org.bytedeco
+    from(embeddedBindings)
     exclude 'META-INF/versions/', 'META-INF/maven/**/*.xml', 'org/watermedia/binaries/**'
     filesMatching('META-INF/*') { duplicatesStrategy = DuplicatesStrategy.INCLUDE }
 }

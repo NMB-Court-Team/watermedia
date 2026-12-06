@@ -26,7 +26,7 @@ import java.util.Set;
  * {@link #release()} is idempotent and leaves the engine inert: formats and uploads are refused.
  * {@link #source()} is the native handle, 0 when the backend has none (Java Sound) or after release.
  */
-public abstract sealed class SFXEngine permits ALEngine, JSEngine {
+public abstract sealed class SFXEngine permits ALEngine, JSEngine, HeadlessSFXEngine {
     /** Minimum reasonable sample rate (sub-telephony threshold, below is garbage). */
     public static final int MIN_SAMPLE_RATE_HZ = 4_000;
     /** Maximum reasonable sample rate (covers DXD and any hi-res consumer content). */

@@ -48,6 +48,9 @@ public class ErrorCodeInventoryTest {
             "api/player/", new int[] { 1_000, 1_999 },
             "api/platform/", new int[] { 2_000, 3_999 },
             "api/codecs/", new int[] { 4_000, 7_999 },
+            // THE FFMPEG SIDE AND ITS FACADE KEEP THE CODES OF THE CODECS THEY SERVE
+            "ffmpeg/", new int[] { 4_000, 7_999 },
+            "internal/ffmpeg/", new int[] { 4_000, 7_999 },
             "bootstrap/", new int[] { 8_000, 8_999 });
     // EVERY MAIN SOURCE BY ITS RELATIVE PATH, THE CONSTANTS WaterMedia DECLARES AND EVERY errCode(...) CALL: ONE READ FOR ALL THE CHECKS
     private static final Map<String, Source> FILES = new TreeMap<>();

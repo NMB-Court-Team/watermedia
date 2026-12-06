@@ -140,8 +140,7 @@ public class ColorimetryTest {
         @DisplayName("Tags map to matrix, range, siting, curve and primaries; untagged gray and YUVJ frames are full range")
         void tagsMap() throws Exception {
             assumeTrue(MediaBootstrap.ffmpegAvailable(), "FFmpeg natives unavailable, skipping");
-            final Method map = FFMediaPlayer.class.getDeclaredMethod("colorimetry", int.class, int.class, int.class, int.class, int.class, int.class, int.class, int.class);
-            map.setAccessible(true);
+            final Method map = org.watermedia.ffmpeg.Frames.class.getMethod("colorimetry", int.class, int.class, int.class, int.class, int.class, int.class, int.class, int.class);
             final Colorimetry hdr = (Colorimetry) map.invoke(null, AV_PIX_FMT_YUV420P10LE, 3_840, 2_160, AVCOL_SPC_BT2020_NCL, AVCOL_RANGE_MPEG,
                     AVCHROMA_LOC_TOPLEFT, AVCOL_TRC_SMPTE2084, AVCOL_PRI_BT2020);
             assertEquals(new Colorimetry(Matrix.BT2020, false, true, true, Transfer.PQ, true), hdr, "an HDR10 frame");

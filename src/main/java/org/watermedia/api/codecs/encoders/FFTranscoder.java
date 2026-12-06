@@ -1,5 +1,6 @@
 package org.watermedia.api.codecs.encoders;
 
+import org.watermedia.ffmpeg.FFEncoder;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
 import org.bytedeco.ffmpeg.avcodec.AVCodec;
@@ -32,11 +33,11 @@ import org.watermedia.api.codecs.AudioCodec;
 import org.watermedia.api.codecs.CodecsAPI;
 import org.watermedia.api.codecs.Container;
 import org.watermedia.api.codecs.VideoCodec;
-import org.watermedia.api.codecs.decoders.FFDecoder;
+import org.watermedia.ffmpeg.FFDecoder;
 import org.watermedia.api.util.HttpHeaders;
 import org.watermedia.api.util.MathUtil;
 import org.watermedia.tools.DataTool;
-import org.watermedia.tools.FFTool;
+import org.watermedia.ffmpeg.FFTool;
 
 import java.io.IOException;
 import java.net.URI;

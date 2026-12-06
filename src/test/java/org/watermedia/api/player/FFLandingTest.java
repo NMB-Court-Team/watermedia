@@ -1,5 +1,6 @@
 package org.watermedia.api.player;
 
+import org.watermedia.ffmpeg.FFDecoder;
 import org.apache.logging.log4j.core.LogEvent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;

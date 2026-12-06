@@ -70,15 +70,15 @@ public final class WaterMedia {
     public static final int ERR_DATA_ORIENT_BPP = 104;
     public static final int ERR_DATA_SCALE_FORMAT = 105;
     // FFTool 120-139
-    public static final int ERR_FFTOOL_PIXEL_FORMAT = 120;
-    public static final int ERR_FFTOOL_OPERATION = 121;
-    public static final int ERR_FFTOOL_TLS_TRANSPORT = 122;
-    public static final int ERR_FFTOOL_TLS_PATCHES = 123;
-    public static final int ERR_FFTOOL_TLS_NO_ANCHORS = 124;
-    public static final int ERR_FFTOOL_TLS_NESTED = 125;
-    public static final int ERR_FFTOOL_TLS_NULL_OPTIONS = 126;
-    public static final int ERR_FFTOOL_TLS_NOT_READY = 127;
-    public static final int ERR_FFTOOL_TLS_NATIVE = 128;
+    public static final int ERR_FFTOOL_PIXEL_FORMAT = 4590;
+    public static final int ERR_FFTOOL_OPERATION = 4591;
+    public static final int ERR_FFTOOL_TLS_TRANSPORT = 4592;
+    public static final int ERR_FFTOOL_TLS_PATCHES = 4593;
+    public static final int ERR_FFTOOL_TLS_NO_ANCHORS = 4594;
+    public static final int ERR_FFTOOL_TLS_NESTED = 4595;
+    public static final int ERR_FFTOOL_TLS_NULL_OPTIONS = 4596;
+    public static final int ERR_FFTOOL_TLS_NOT_READY = 4597;
+    public static final int ERR_FFTOOL_TLS_NATIVE = 4598;
     // IOTool 140-169
     public static final int ERR_IO_READ_CANCELLED = 140;
     public static final int ERR_IO_READ_DEADLINE = 141;
@@ -186,16 +186,13 @@ public final class WaterMedia {
     // FFMediaPlayer 1020-1049
     public static final int ERR_FFPLAYER_RELEASE_CALLBACK = 1020;
     public static final int ERR_FFPLAYER_NULL_TRACK = 1021;
-    public static final int ERR_FFPLAYER_SCALED_ALLOC = 1022;
     public static final int ERR_FFPLAYER_NO_FRAMES_LOG = 1023;
     public static final int ERR_FFPLAYER_NO_FRAMES = 1024;
     public static final int ERR_FFPLAYER_DEMUX_DEAD_LOG = 1025;
     public static final int ERR_FFPLAYER_DEMUX_DEAD = 1026;
     public static final int ERR_FFPLAYER_GPU_FRAMES = 1027;
-    public static final int ERR_FFPLAYER_SWS_SCALE = 1028;
     public static final int ERR_FFPLAYER_GFX_REFUSED = 1029;
     public static final int ERR_FFPLAYER_LIFECYCLE = 1030;
-    public static final int ERR_FFPLAYER_SWS_CONTEXT = 1031;
     public static final int ERR_FFPLAYER_SFX_EMPTY_TABLE = 1032;
     public static final int ERR_FFPLAYER_SFX_NO_TYPES = 1033;
     public static final int ERR_FFPLAYER_SFX_REJECTED = 1034;
@@ -301,8 +298,6 @@ public final class WaterMedia {
     public static final int ERR_VK_NULL_CONTEXT = 1270;
     public static final int ERR_VK_NO_UPLOAD_PATH = 1271;
     public static final int ERR_VK_RELEASE_WEDGED = 1272;
-    public static final int ERR_VK_FRAME_REF = 1273;
-    public static final int ERR_VK_POOL_REF = 1274;
     public static final int ERR_VK_STAGING_MEMORY = 1275;
     public static final int ERR_VK_RESULT_LOG = 1276;
     public static final int ERR_VK_UPLOAD_LOG = 1277;
@@ -545,6 +540,20 @@ public final class WaterMedia {
     public static final int ERR_CODECS_SNIFF_NULL_SOURCE = 4018;
     public static final int ERR_CODECS_FFMPEG_BINARIES = 4019;
     public static final int ERR_CODECS_FFMPEG_LOG = 4020;
+    public static final int ERR_CODECS_FFMPEG_BACKEND = 4021;
+    public static final int ERR_CODECS_FFMPEG_ENCODER = 4022;
+
+    // THE ISOLATED FFMPEG SIDE: THE BINDING ARCHIVE, ITS MANIFEST AND THE NATIVES IT PROVISIONS
+    public static final int ERR_BACKEND_MANIFEST = 4030;
+    public static final int ERR_BACKEND_BINDING = 4031;
+    public static final int ERR_BACKEND_LOAD = 4032;
+    public static final int ERR_BACKEND_VERSION = 4033;
+    public static final int ERR_BACKEND_SOURCE = 4039;
+    public static final int ERR_BACKEND_COPY = 4044;
+    public static final int ERR_FFMPEG_BINARIES = 4034;
+    public static final int ERR_FFMPEG_START = 4035;
+    public static final int ERR_FFMPEG_JAVACPP_COPY = 4045;
+    public static final int ERR_FFMPEG_JAVACPP_NAME = 4038;
     // DownscaleFilter 4040-4049
     public static final int ERR_DOWNSCALE_SCALE = 4040;
     public static final int ERR_DOWNSCALE_TARGET_SIZE = 4041;

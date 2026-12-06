@@ -1,4 +1,4 @@
-package org.watermedia.api.codecs.decoders;
+package org.watermedia.ffmpeg;
 
 import org.bytedeco.ffmpeg.avcodec.AVPacket;
 import org.bytedeco.ffmpeg.global.avcodec;

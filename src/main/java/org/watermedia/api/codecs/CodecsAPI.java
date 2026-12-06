@@ -1,18 +1,11 @@
 package org.watermedia.api.codecs;
 
+import java.nio.charset.StandardCharsets;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
-import org.bytedeco.ffmpeg.avutil.LogCallback;
-import org.bytedeco.ffmpeg.global.avcodec;
-import org.bytedeco.ffmpeg.global.avformat;
-import org.bytedeco.ffmpeg.global.avutil;
-import org.bytedeco.ffmpeg.global.swresample;
-import org.bytedeco.ffmpeg.global.swscale;
-import org.bytedeco.javacpp.BytePointer;
 import org.watermedia.WaterMedia;
 import org.watermedia.WaterMediaConfig;
-import org.watermedia.api.codecs.encoders.FFEncoder;
 import org.watermedia.api.codecs.encoders.GifEncoder;
 import org.watermedia.api.codecs.encoders.PngEncoder;
 import org.watermedia.api.codecs.readers.GifReader;
@@ -24,8 +17,9 @@ import org.watermedia.api.codecs.readers.svg.SvgReader;
 import org.watermedia.api.util.MediaType;
 import org.watermedia.api.util.PixelFormat;
 import org.watermedia.binaries.WaterMediaBinaries;
+import org.watermedia.internal.ffmpeg.Backend;
+import org.watermedia.internal.ffmpeg.Ffmpeg;
 import org.watermedia.tools.DataTool;
-import org.watermedia.tools.FFTool;
 import org.watermedia.tools.IOTool;
 import org.watermedia.tools.ThreadTool;
 
@@ -35,14 +29,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
 
 import static org.watermedia.WaterMedia.LOGGER;
 
@@ -340,7 +330,7 @@ public final class CodecsAPI extends WaterMedia.Module {
         return switch (container) {
             case PNG -> new PngEncoder(new LazyFile(file), video);
             case GIF -> new GifEncoder(new LazyFile(file), video);
-            default -> new FFEncoder(container, file, null, video, audio);
+            default -> encoder().encoder(container, file, null, video, audio);
         };
     }
 
@@ -363,7 +353,7 @@ public final class CodecsAPI extends WaterMedia.Module {
         return switch (container) {
             case PNG -> new PngEncoder(out, video);
             case GIF -> new GifEncoder(out, video);
-            default -> new FFEncoder(container, null, out, video, audio);
+            default -> encoder().encoder(container, null, out, video, audio);
         };
     }
 
@@ -528,8 +518,8 @@ public final class CodecsAPI extends WaterMedia.Module {
     // ==========================================================================
     // UTILITY
     // ==========================================================================
-    // BOOTS THE BUNDLED FFMPEG NATIVES: POINTS JAVACPP AT THE EXTRACTED BINARIES, LOGS THE BUILD
-    // BANNER AND PROBES HARDWARE ACCELERATION. DOES NOTHING WHEN DISABLED BY CONFIG
+    // BOOTS THE BUNDLED FFMPEG NATIVES THROUGH THE ISOLATED FFMPEG SIDE: THE BINDINGS THERE ARE WATERMEDIA'S OWN, SO A MOD
+    // THAT SHIPS ANOTHER org.bytedeco ON THE SHARED CLASS PATH CANNOT ANSWER FOR THIS ONE. DOES NOTHING WHEN DISABLED BY CONFIG
     private static void startFFmpeg() {
         LOGGER.info(IT, "Starting FFMPEG...");
         if (WaterMediaConfig.codecs.ffmpeg.disable) {
@@ -542,74 +532,24 @@ public final class CodecsAPI extends WaterMedia.Module {
             final var customPath = WaterMediaConfig.codecs.ffmpeg.customPath;
             final String configPath = customPath != null && !customPath.toString().isBlank() ? customPath.toAbsolutePath().toString() : null;
             if (installed == null && configPath == null) throw new IllegalStateException(DataTool.errCode(WaterMedia.ERR_CODECS_FFMPEG_BINARIES) + "Failed to start FFMPEG due to unavailable verified binaries");
-            // THE BINARIES GO FIRST ON THE PRELOAD PATH, SO A CUSTOM DIRECTORY ONLY SERVES WHAT THEY LACK
-            final String paths = installed == null ? configPath : configPath == null
-                    ? installed.toString() : installed + File.pathSeparator + configPath;
-            FFTool.bundled(installed != null);
-
-            System.setProperty("org.bytedeco.javacpp.platform.preloadpath", paths);
-            System.setProperty("org.bytedeco.javacpp.pathsFirst", "true");
-
-            final String currentLibPath = System.getProperty("java.library.path");
-            if (currentLibPath == null || currentLibPath.isEmpty()) System.setProperty("java.library.path", paths);
-            else if (!currentLibPath.contains(paths)) System.setProperty("java.library.path", paths + File.pathSeparator + currentLibPath);
-
-            LOGGER.info(IT, "Configured JavaCPP bindings with: {}", paths);
-
-            LOGGER.info(IT, "=== FFMPEG Build Info ===");
-            LOGGER.info(IT, "• avformat:   {}", FFTool.parseVersion(avformat.avformat_version()));
-            LOGGER.info(IT, "• avcodec:    {}", FFTool.parseVersion(avcodec.avcodec_version()));
-            LOGGER.info(IT, "• avutil:     {}", FFTool.parseVersion(avutil.avutil_version()));
-            LOGGER.info(IT, "• swscale:    {}", FFTool.parseVersion(swscale.swscale_version()));
-            LOGGER.info(IT, "• swresample: {}", FFTool.parseVersion(swresample.swresample_version()));
-
-            // FFMPEG'S OWN LINES GO TO THE WATERMEDIA LOGGER UNDER THE FFmpeg MARKER INSTEAD OF THE PROCESS STDERR
-            NativeLog.install();
-
-            try {
-                final BytePointer config = avformat.avformat_configuration();
-                LOGGER.info(IT, "Configuration: {}", FFTool.string(config, "unavailable"));
-            } catch (final Exception e) {
-                LOGGER.warn(IT, "Configuration: unavailable", e);
-            }
-
-            LOGGER.info(IT, "Hardware Acceleration:");
-            int hwType = avutil.AV_HWDEVICE_TYPE_NONE;
-            int hwCount = 0;
-            boolean vulkanInBuild = false;
-            do {
-                hwType = avutil.av_hwdevice_iterate_types(hwType);
-                if (hwType == avutil.AV_HWDEVICE_TYPE_NONE) break;
-
-                final BytePointer hwName = avutil.av_hwdevice_get_type_name(hwType);
-                final String hwNameStr = FFTool.string(hwName, null);
-                if (hwNameStr != null) {
-                    LOGGER.info(IT, "• {}", hwNameStr);
-                    if ("vulkan".equals(hwNameStr)) vulkanInBuild = true;
-                    hwCount++;
-                }
-                IOTool.closeQuietly(hwName);
-            } while (true);
-
-            if (hwCount == 0) LOGGER.info(IT, "  (none available)");
-
-            // THE hwcontext_vulkan BINDINGS MUST LINK: A jniavutil BUILT WITHOUT THEM (SEE binaries/tools/NATIVE_REBUILD.md) HAS NO
-            // av_vk_frame_alloc SYMBOL, SO PLAYERS KEEP DECODING OFF THE ENGINE'S DEVICE
-            final boolean vulkanDecode = vulkanInBuild && FFTool.vulkanBindings();
-            vulkanHwDecode = vulkanDecode;
-            LOGGER.info(IT, "Vulkan decoding: {}", vulkanDecode ? "available to Vulkan engines whose device supports video decoding" : "unavailable in these natives");
-
-            FFTool.startTLS();
-            final BytePointer license = avformat.avformat_license();
-            // av_version_info IS THE FFMPEG RELEASE; THE BUILD INFO ABOVE LISTS THE OWN VERSION OF EACH LIBRARY
-            LOGGER.info(IT, "FFMPEG started, running version {} under {}", FFTool.string(avutil.av_version_info(), "unknown"), FFTool.string(license, "unknown"));
-            IOTool.closeQuietly(license);
-            ffmpegLoaded = true;
+            final Ffmpeg ffmpeg = Backend.get();
+            if (ffmpeg == null) throw new IllegalStateException(DataTool.errCode(WaterMedia.ERR_CODECS_FFMPEG_BACKEND) + "Failed to start FFMPEG due to unavailable bindings");
+            ffmpeg.boot(installed == null ? null : installed.toAbsolutePath().toString(), configPath);
+            ffmpegFailure = ffmpeg.failure();
+            ffmpegLoaded = ffmpeg.loaded();
+            vulkanHwDecode = ffmpeg.vulkan();
         } catch (final Exception | LinkageError t) {
-            LOGGER.error(IT, DataTool.errCode(WaterMedia.ERR_CODECS_FFMPEG_LOG) + "Failed to load FFMPEG", t);
+            LOGGER.error(IT, DataTool.errCode(WaterMedia.ERR_CODECS_FFMPEG_LOG) + "Failed to start the FFmpeg module", t);
             vulkanHwDecode = false;
             ffmpegFailure = t;
         }
+    }
+
+    // THE ISOLATED FFMPEG SIDE, REFUSING WHEN THE NATIVES DID NOT LOAD
+    private static Ffmpeg encoder() throws IOException {
+        final Ffmpeg ffmpeg = Backend.get();
+        if (ffmpeg == null || !ffmpeg.loaded()) throw new IOException(DataTool.errCode(WaterMedia.ERR_CODECS_FFMPEG_ENCODER) + "Failed to open the encoder due to FFmpeg being unavailable");
+        return ffmpeg;
     }
 
     // CLASSIFIES AN ISO-BMFF MAJOR BRAND. STILL-IMAGE (HEIF/AVIF) AND AUDIO-ONLY BRANDS ARE
@@ -697,65 +637,5 @@ public final class CodecsAPI extends WaterMedia.Module {
             if (this.out == null) this.out = new BufferedOutputStream(Files.newOutputStream(this.file));
             return this.out;
         }
-    }
-
-    // FFMPEG'S LOG IN THE WATERMEDIA LOGGER UNDER THE FFmpeg MARKER. THE PRESET'S C TRAMPOLINE FORMATS EVERY LINE AND FILTERS BY LEVEL
-    // NATIVELY (NO va_list EVER CROSSES INTO JAVA), AND THE CALLBACK ONLY QUEUES IT: LOG4J AND THE REDACTION RUN ON ONE JAVA THREAD,
-    // NEVER ON A NATIVE FFMPEG THREAD WITH A SMALL STACK
-    private static final class NativeLog extends LogCallback {
-        private static final Marker FFMPEG = MarkerManager.getMarker("FFmpeg");
-        private static final int CAPACITY = 4_096; // LINES WAITING FOR THE LOG THREAD; PAST IT A LINE IS DROPPED, NEVER WAITED FOR
-        private static final BlockingQueue<Line> LINES = new ArrayBlockingQueue<>(CAPACITY);
-        private static final AtomicLong DROPPED = new AtomicLong();
-        private static NativeLog installed; // KEEPS THE NATIVE THUNK REACHABLE WHILE FFMPEG MAY CALL IT
-        private static boolean droppedWarned;
-
-        // FFMPEG BUILDS A LINE IN FRAGMENTS, EACH THREAD ITS OWN, AND IT GOES OUT ONCE ITS NEWLINE ARRIVES
-        private final ThreadLocal<StringBuilder> pending = ThreadLocal.withInitial(StringBuilder::new);
-
-        // INSTALLED ONCE, BY THE THREAD THAT STARTS FFMPEG
-        private static void install() {
-            if (installed != null) return;
-            installed = new NativeLog();
-            // setLogCallback INSTALLS THE TRAMPOLINE BEFORE IT STORES THE CALLBACK: SILENT MEANWHILE, A LINE IN BETWEEN WOULD CALL NULL
-            final int level = avutil.av_log_get_level();
-            avutil.av_log_set_level(avutil.AV_LOG_QUIET);
-            avutil.setLogCallback(installed);
-            avutil.av_log_set_level(level);
-            ThreadTool.thread("FFmpeg-Log", NativeLog::drain);
-            // A DECODER THREAD THAT LOGS WHILE THE JVM SHUTS DOWN WOULD ENTER A DYING VM: FROM THERE ON THE TRAMPOLINE CALLS NOTHING
-            Runtime.getRuntime().addShutdownHook(new Thread(() -> avutil.av_log_set_level(avutil.AV_LOG_QUIET), "FFmpeg-Log-Quiet"));
-        }
-
-        @Override
-        public void call(final int level, final BytePointer message) {
-            // NOTHING MAY THROW BACK INTO THE NATIVE FFMPEG FRAMES THAT CALLED THIS
-            try {
-                final StringBuilder line = this.pending.get().append(message.getString(StandardCharsets.UTF_8));
-                if (line.isEmpty() || line.charAt(line.length() - 1) != '\n') return;
-                final String text = line.toString().strip();
-                line.setLength(0);
-                if (!text.isEmpty() && !LINES.offer(new Line(level & 0xFF, text))) DROPPED.incrementAndGet();
-            } catch (final Throwable ignored) {}
-        }
-
-        // THE LOG THREAD: FFMPEG ERRORS AS ERROR, WARNINGS AS WARN AND EVERYTHING ELSE AS DEBUG, BECAUSE ITS INFO LINES NAME EVERY URL IT
-        // OPENS (AN HLS PLAYLIST OPENS ONE PER SEGMENT, WITH THE VIEWER'S ADDRESS IN IT ON YOUTUBE)
-        private static void drain() {
-            try {
-                while (true) {
-                    final Line line = LINES.take();
-                    final Level level = line.level() <= avutil.AV_LOG_ERROR ? Level.ERROR : line.level() <= avutil.AV_LOG_WARNING ? Level.WARN : Level.DEBUG;
-                    LOGGER.log(level, FFMPEG, "{}", line.text());
-                    final long dropped = DROPPED.getAndSet(0);
-                    if (dropped > 0 && !droppedWarned) LOGGER.warn(FFMPEG, "Dropped {} FFmpeg log lines, they came faster than the log could take them", dropped);
-                    droppedWarned |= dropped > 0;
-                }
-            } catch (final InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        }
-
-        private record Line(int level, String text) {}
     }
 }

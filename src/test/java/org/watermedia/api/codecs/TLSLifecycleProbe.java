@@ -4,7 +4,7 @@ import org.apache.logging.log4j.core.LogEvent;
 import org.bytedeco.ffmpeg.avutil.AVDictionary;
 import org.watermedia.WaterMedia;
 import org.watermedia.test.support.LogCapture;
-import org.watermedia.tools.FFTool;
+import org.watermedia.ffmpeg.FFTool;
 
 import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509TrustManager;
@@ -75,7 +75,7 @@ public final class TLSLifecycleProbe {
                     boolean noAnchors = false;
                     for (final LogEvent event: startup) {
                         final String text = event.getMessage().getFormattedMessage() + (event.getThrown() == null ? "" : event.getThrown().getMessage());
-                        noAnchors |= text.startsWith("(wm_err:4020) Failed to load FFMPEG") && text.contains("(wm_err:0124) Failed to export the trust anchors");
+                        noAnchors |= text.startsWith("(wm_err:4035) Failed to start FFMPEG") && text.contains("(wm_err:4594) Failed to export the trust anchors");
                     }
                     if (!noAnchors) throw new AssertionError("FFmpeg failed to load for another reason than the empty truststore");
                     // FFMPEG IS OPTIONAL: THE CODECS MODULE LOGS THE NATIVE FAILURE AND THE LOAD COMPLETES
@@ -84,7 +84,7 @@ public final class TLSLifecycleProbe {
                         FFTool.configureTLS(options);
                         throw new AssertionError("A failed TLS initialization still configured a native connection");
                     } catch (final IllegalStateException expected) {
-                        if (!expected.getMessage().startsWith("(wm_err:0127)")) throw new AssertionError("The refused configuration failed for another reason", expected);
+                        if (!expected.getMessage().startsWith("(wm_err:4597)")) throw new AssertionError("The refused configuration failed for another reason", expected);
                     }
                     return;
                 }

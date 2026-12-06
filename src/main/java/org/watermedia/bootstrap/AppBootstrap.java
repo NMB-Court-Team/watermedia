@@ -288,6 +288,9 @@ public final class AppBootstrap {
 
     private static int relaunch(final Set<Path> jars, final String[] args, final String engine, final Path home) throws Exception {
         final Set<String> classpath = new LinkedHashSet<>();
+        // THE BYTEDECO BINDINGS RIDE AS RESOURCES OF THIS JAR, AND THE APP RUNS THEM FROM ITS OWN CLASS PATH, SO THEY ARE
+        // EXTRACTED FIRST: THE ISOLATED LOADER STILL USES THEM FOR THE NATIVES' NAMES, BUT THE APP'S OWN CLASSES LINK HERE
+        extractBindings(home, classpath);
         jars.forEach(jar -> classpath.add(jar.toAbsolutePath().toString()));
         // RELATIVE ENTRIES BELONG TO THIS JVM'S DIRECTORY, WHICH THE CHILD LEAVES WHEN ITS HOME IS ANOTHER ONE
         for (final String entry: System.getProperty("java.class.path", "").split(File.pathSeparator)) {
@@ -308,6 +311,51 @@ public final class AppBootstrap {
                 "-cp", String.join(File.pathSeparator, classpath), AppBootstrap.class.getName()));
         command.addAll(Arrays.asList(args));
         return new ProcessBuilder(command).directory(home.toFile()).inheritIO().start().waitFor();
+    }
+
+
+    // EXTRACTS THE FFMPEG/JavaCPP BINDINGS AND JAVACPP'S OWN NATIVE PACKAGE INTO THE APP'S libs DIRECTORY, RETURNING THEIR
+    // PATHS ON THE CLASS PATH: THE RELEASE JAR CARRIES THEM AS RESOURCES INSTEAD OF MERGING THEIR CLASSES INTO ITS OWN
+    private static void extractBindings(final Path home, final Set<String> classpath) throws IOException {
+        final ClassLoader loader = AppBootstrap.class.getClassLoader();
+        final Path root = home.resolve("libs");
+        final List<String> resources = new ArrayList<>();
+        readManifest(loader, "META-INF/watermedia/bytedeco/manifest.properties", resources, "META-INF/watermedia/bytedeco/");
+        readManifest(loader, "META-INF/watermedia/javacpp/manifest.properties", resources, "META-INF/watermedia/javacpp/");
+        if (resources.isEmpty()) return;
+        Files.createDirectories(root);
+        for (final String resource: resources) {
+            final String name = resource.substring(resource.lastIndexOf('/') + 1);
+            final Path target = root.resolve(name);
+            if (!Files.isRegularFile(target)) {
+                try (InputStream input = loader.getResourceAsStream(resource)) {
+                    if (input == null) continue;
+                    final Path partial = Files.createTempFile(root, name + ".", ".part");
+                    try (OutputStream output = Files.newOutputStream(partial)) { input.transferTo(output); }
+                    IOTool.move(partial, target);
+                }
+            }
+            classpath.add(target.toAbsolutePath().toString());
+        }
+    }
+
+    // READS A BINDING MANIFEST: EVERY "<name>.sha256" KEY NAMES A JAR NEXT TO IT, AND THE JavaCPP ONE ALSO MAPS EACH
+    // PLATFORM TO ITS PACKAGE
+    private static void readManifest(final ClassLoader loader, final String resource, final List<String> jars, final String prefix) throws IOException {
+        try (InputStream input = loader.getResourceAsStream(resource)) {
+            if (input == null) return;
+            final Properties manifest = new Properties();
+            manifest.load(input);
+            for (final String key: manifest.stringPropertyNames()) {
+                if (!key.endsWith(".sha256")) continue;
+                jars.add(prefix + key.substring(0, key.length() - ".sha256".length()));
+            }
+            for (final String value: manifest.stringPropertyNames()) {
+                final String platform = manifest.getProperty(value);
+                if (platform == null || platform.endsWith(".sha256") || platform.contains("/")) continue;
+                jars.add(prefix + platform);
+            }
+        }
     }
 
     // ==========================================================================

@@ -1,4 +1,4 @@
-package org.watermedia.api.codecs.decoders;
+package org.watermedia.ffmpeg;
 
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
@@ -21,7 +21,11 @@ import org.watermedia.api.util.HttpHeaders;
 import org.watermedia.api.util.SampleType;
 import org.watermedia.api.util.Track;
 import org.watermedia.tools.DataTool;
-import org.watermedia.tools.FFTool;
+import org.watermedia.ffmpeg.FFTool;
+import org.watermedia.internal.ffmpeg.Decoder;
+import org.watermedia.internal.ffmpeg.DecoderHost;
+import org.watermedia.internal.ffmpeg.FrameSource;
+import org.watermedia.internal.ffmpeg.Types;
 import org.watermedia.tools.IOTool;
 import org.watermedia.tools.ThreadTool;
 
@@ -52,7 +56,7 @@ import static org.watermedia.WaterMedia.LOGGER;
  * {@link #floor(int, long)} drops what plays before an instant as it decodes and {@link #hold(boolean)} parks the
  * readers. One decoder serves one run.
  */
-public final class FFDecoder {
+public final class FFDecoder implements Decoder {
     private static final Marker IT = MarkerManager.getMarker(FFDecoder.class.getSimpleName());
     // PIPELINE THREADS ARE OWNED WORKERS NAMED BY THE PLAYER'S GROUP, FFThread-<PLAYER>-<ROLE>
     private static final ThreadFactory THREADS = ThreadTool.workerFactory("FFThread", Thread.NORM_PRIORITY);
@@ -114,9 +118,7 @@ public final class FFDecoder {
             AV_HWDEVICE_TYPE_VAAPI,         // LINUX VA-API
             AV_HWDEVICE_TYPE_VDPAU,         // LINUX VDPAU
             AV_HWDEVICE_TYPE_DRM,           // LINUX DRM
-            AV_HWDEVICE_TYPE_MEDIACODEC,    // ANDROID MEDIACODEC
-            // GENERIC GPU PATH, KEPT LAST ON PURPOSE AS THE LAST RESORT
-            AV_HWDEVICE_TYPE_VULKAN         // VULKAN
+            AV_HWDEVICE_TYPE_MEDIACODEC    // ANDROID MEDIACODEC
     };
 
     // LANGUAGES: THE ISO 639-2/B CODES CONTAINERS MAY CARRY, MAPPED TO THE 639-2/T ONES Locale REPORTS
@@ -132,8 +134,8 @@ public final class FFDecoder {
     private final URI uri;
     private final HttpHeaders headers;
     private final boolean videoWanted;
-    private final AudioChoice audioChoice; // null: NO AUDIO WANTED
-    private final Host host;
+    private final Types.AudioChoice audioChoice; // null: NO AUDIO WANTED
+    private final DecoderHost host;
 
     // FFMPEG COMPONENTS
     AVFormatContext formatContext;
@@ -163,8 +165,8 @@ public final class FFDecoder {
     private volatile double videoTimeBase;
     private volatile double audioTimeBase;
     // EVERY AUDIO STREAM OF THE OPENED INPUTS AND THE ONE DECODING, READ BY THE PLAYER ONCE THE INPUT OPENED
-    private volatile List<AudioStream> audioStreams = List.of();
-    private volatile AudioStream audioStream;
+    private volatile List<Types.AudioStream> audioStreams = List.of();
+    private volatile Types.AudioStream audioStream;
 
     // THREADS: A READER PER INPUT AND A DECODER PER STREAM, STARTED BY THE MAIN READER ONCE THE INPUTS ARE OPEN AND ALIVE UNTIL stop()
     private final Reader main = new Reader();
@@ -229,7 +231,7 @@ public final class FFDecoder {
     private boolean trackSeekWarned;
 
     /** Prepares a decoder of {@code uri}, its video when {@code video} and the audio {@code audio} chooses when not null, with its threads named after {@code group}; nothing opens until {@link #start()}. */
-    public FFDecoder(final String group, final URI uri, final HttpHeaders headers, final boolean video, final AudioChoice audio, final Host host) {
+    public FFDecoder(final String group, final URI uri, final HttpHeaders headers, final boolean video, final Types.AudioChoice audio, final DecoderHost host) {
         this.group = group;
         this.uri = uri;
         this.headers = headers;
@@ -348,9 +350,9 @@ public final class FFDecoder {
     public boolean audio() { return this.audioStreamIndex >= 0; }
 
     /** Returns every audio stream of the inputs this decoder opened, the main input's first; empty without audio wanted, valid from {@code opened}. */
-    public List<AudioStream> audioStreams() { return this.audioStreams; }
+    public List<Types.AudioStream> audioStreams() { return this.audioStreams; }
     /** Returns the audio stream that decodes, or null when none does; valid from {@code opened}. */
-    public AudioStream audioStream() { return this.audioStream; }
+    public Types.AudioStream audioStream() { return this.audioStream; }
 
     /** Returns the generation of the last seek, 0 before the first one; every frame carries the one it was decoded in. */
     public int generation() { return this.generation; }
@@ -414,6 +416,15 @@ public final class FFDecoder {
 
     /** Returns the open video decoder, for the format and color tags the player prepares its engine with; valid during {@code opened}. */
     public AVCodecContext videoContext() { return this.videoCodecContext; }
+
+    /** Video stream geometry, pixel format and color tags of the opened input, or null for audio-only. */
+    @Override
+    public Types.VideoInfo videoInfo() {
+        final AVCodecContext context = this.videoCodecContext;
+        if (context == null || !this.video()) return null;
+        return new Types.VideoInfo(context.pix_fmt(), context.width(), context.height(), context.colorspace(),
+                context.color_range(), context.chroma_sample_location(), context.color_trc(), context.color_primaries());
+    }
 
     /** Returns the input the decoder opened. */
     public URI uri() { return this.uri; }
@@ -1290,7 +1301,7 @@ public final class FFDecoder {
         }
         if (!this.useAudioTrack && this.audioCodecContext != null) {
             // THE AUDIO THAT PLAYED: ITS INDEX WHILE IT KEEPS ITS LANGUAGE, ELSE THAT LANGUAGE, THE DEFAULT OR THE FIRST STREAM
-            final AudioStream played = this.audioStream;
+            final Types.AudioStream played = this.audioStream;
             final int newAudioIndex = audioIndex(this.formatContext, played == null ? -1 : played.stream(), played == null ? null : played.lang(), null);
             if (newAudioIndex < 0 || this.formatContext.streams(newAudioIndex).codecpar().codec_id() != this.audioCodecId) {
                 LOGGER.error(IT, DataTool.errCode(WaterMedia.ERR_FFDECODER_REOPEN_AUDIO) + "Failed to reopen the format due to missing audio stream or codec mismatch (index={})", newAudioIndex);
@@ -1299,7 +1310,7 @@ public final class FFDecoder {
             final AVStream stream = this.formatContext.streams(newAudioIndex);
             this.audioStreamIndex = newAudioIndex;
             this.audioTimeBase = av_q2d(stream.time_base());
-            this.audioStream = new AudioStream(AudioChoice.MAIN, newAudioIndex, tag(stream, "title", tag(stream, "comment", null)), tag(stream, "language", null));
+            this.audioStream = new Types.AudioStream(Types.AudioChoice.MAIN, newAudioIndex, tag(stream, "title", tag(stream, "comment", null)), tag(stream, "language", null));
         }
         discard(this.formatContext, this.videoStreamIndex, this.useAudioTrack ? -1 : this.audioStreamIndex);
         return true;
@@ -1349,13 +1360,13 @@ public final class FFDecoder {
 
             // AUDIO: THE PICKED ORIGIN, ELSE THE SEPARATE TRACK OF THE PREFERRED LANGUAGE, ELSE THE FIRST ONE (THE PLATFORM'S
             // ORIGINAL), ELSE THE MAIN INPUT. A TRACK THAT FAILS TO OPEN FALLS BACK TO THE MAIN INPUT'S OWN AUDIO
-            final AudioChoice choice = this.audioChoice;
-            int origin = AudioChoice.MAIN;
+            final Types.AudioChoice choice = this.audioChoice;
+            int origin = Types.AudioChoice.MAIN;
             if (choice != null) {
                 final List<Track> tracks = choice.tracks();
                 origin = choice.track();
-                if (origin < AudioChoice.MAIN || origin >= tracks.size()) {
-                    origin = AudioChoice.MAIN;
+                if (origin < Types.AudioChoice.MAIN || origin >= tracks.size()) {
+                    origin = Types.AudioChoice.MAIN;
                     int best = -1;
                     for (int i = 0; i < tracks.size(); i++) {
                         final int score = match(choice.language(), tracks.get(i).lang());
@@ -1373,13 +1384,13 @@ public final class FFDecoder {
                     if (!this.useAudioTrack) LOGGER.warn(IT, "Audio track failed to open, falling back to main audio stream");
                 }
                 if (!this.useAudioTrack) {
-                    this.audioStreamIndex = audioIndex(this.formatContext, origin == AudioChoice.MAIN ? wanted : -1, choice.language(), null);
+                    this.audioStreamIndex = audioIndex(this.formatContext, origin == Types.AudioChoice.MAIN ? wanted : -1, choice.language(), null);
                     if (this.audioStreamIndex >= 0) this.audioTimeBase = av_q2d(this.formatContext.streams(this.audioStreamIndex).time_base());
                 }
 
                 // EVERY AUDIO STREAM OF THE OPENED INPUTS: NAMED BY ITS TITLE (THE HLS DEMUXER KEEPS A RENDITION'S NAME AS ITS
                 // comment) AND TAGGED BY ITS LANGUAGE, A SEPARATE TRACK FILLING WHAT ITS STREAMS LEAVE UNSAID
-                final List<AudioStream> streams = new ArrayList<>();
+                final List<Types.AudioStream> streams = new ArrayList<>();
                 final AVFormatContext[] inputs = { this.formatContext, this.useAudioTrack ? this.trackFormatContext : null };
                 for (int n = 0; n < inputs.length; n++) {
                     if (inputs[n] == null) continue;
@@ -1387,7 +1398,7 @@ public final class FFDecoder {
                     for (int i = 0; i < inputs[n].nb_streams(); i++) {
                         final AVStream stream = inputs[n].streams(i);
                         if (stream.codecpar().codec_type() != avutil.AVMEDIA_TYPE_AUDIO) continue;
-                        streams.add(new AudioStream(n == 0 ? AudioChoice.MAIN : origin, i,
+                        streams.add(new Types.AudioStream(n == 0 ? Types.AudioChoice.MAIN : origin, i,
                                 tag(stream, "title", tag(stream, "comment", track == null ? null : track.name())),
                                 tag(stream, "language", track == null ? null : track.lang())));
                     }
@@ -1427,8 +1438,8 @@ public final class FFDecoder {
             // ONLY THE DECODED STREAMS ARE READ: THE DEMUXER SKIPS THE REST, AND AN HLS MASTER STOPS FETCHING EVERY OTHER RENDITION
             discard(this.formatContext, this.videoStreamIndex, this.useAudioTrack ? -1 : this.audioStreamIndex);
             if (this.useAudioTrack) discard(this.trackFormatContext, this.audioStreamIndex, -1);
-            final int decoded = this.useAudioTrack ? origin : AudioChoice.MAIN;
-            for (final AudioStream stream: this.audioStreams)
+            final int decoded = this.useAudioTrack ? origin : Types.AudioChoice.MAIN;
+            for (final Types.AudioStream stream: this.audioStreams)
                 if (stream.track() == decoded && stream.stream() == this.audioStreamIndex) this.audioStream = stream;
             return true;
         } catch (final Exception e) {
@@ -1519,18 +1530,8 @@ public final class FFDecoder {
     private boolean initHwDecoder(final AVCodec decoder, final AVStream videoStream) {
         // THE ENGINE'S VULKAN DEVICE (OR ITS TWIN) FIRST: ITS FRAMES STAY ON THE GPU, EVERY OTHER ACCELERATOR DOWNLOADS THEM TO RAM. LIBPLACEBO
         // TURNS ANY POOL INTO RGBA THERE; WITHOUT IT ONLY 4:2:0 STREAMS QUALIFY, WHOSE POOLS (NV12, P010) THE ENGINE SAMPLES ITSELF
-        final int streamFormat = videoStream.codecpar().format();
-        final AVCodecHWConfig vulkan = hwConfig(decoder, AV_HWDEVICE_TYPE_VULKAN);
-        final Device device = vulkan == null ? null : this.host.vulkan(videoStream.codecpar().codec_id());
-        if (device != null) {
-            final boolean sampled = device.filters() || streamFormat == AV_PIX_FMT_YUV420P || streamFormat == AV_PIX_FMT_YUVJ420P || streamFormat == AV_PIX_FMT_YUV420P10LE;
-            if (!sampled) av_buffer_unref(device.ref());
-            else if (this.openHw(decoder, videoStream, vulkan, device.ref())) {
-                this.vulkanFrames = true;
-                this.filters = device.filters();
-                return true;
-            }
-        }
+        // NO ENGINE HANDS A VULKAN DEVICE OVER: FRAMES DECODE THROUGH THE HOST'S ACCELERATORS AND COME DOWN TO RAM, SO THE
+        // PLAYER NEVER SAMPLES A NATIVE SURFACE THE ISOLATED BINDINGS OWN
         for (final int hw: VIDEO_HW_CODECS) {
             final AVCodecHWConfig config = hwConfig(decoder, hw);
             if (config == null) continue;
@@ -1672,7 +1673,7 @@ public final class FFDecoder {
         this.audioInputAvFormat = srcFormat;
         this.audioInputChannels = srcChannels;
 
-        final Pcm target = this.host.audio(srcType, srcChannels, this.audioOutputSampleRate);
+        final Types.Pcm target = this.host.audio(srcType, srcChannels, this.audioOutputSampleRate);
         if (target == null) return false;
         this.audioOutputChannels = target.channels();
         // KEPT EVEN IN PASSTHROUGH: A MID-STREAM PARAMETER CHANGE DEMOTES PASSTHROUGH TO THE RESAMPLE PATH, WHICH CONVERTS TOWARD
@@ -1904,22 +1905,6 @@ public final class FFDecoder {
     // ==========================================================================
     // NESTED TYPES
     // ==========================================================================
-    /** Player side of the decoder: the cache, the Vulkan device, the audio format and the open and failure reports. */
-    public interface Host {
-        /** Returns the cached copy of {@code uri}, or null to open it remotely; runs on the main reader thread, so it may block. */
-        Path cached(final URI uri) throws IOException;
-        /** Returns the player engine's Vulkan device for {@code codecId}, whose reference the decoder then owns, or null. */
-        Device vulkan(final int codecId);
-        /** Formats the player's audio engine for a source and returns the PCM it takes, or null to drop the audio. */
-        Pcm audio(final SampleType type, final int channels, final int rate);
-        /** Reports the duration of the input in milliseconds (0 when unknown, as live) each time it is probed, on the main reader thread. */
-        void duration(final long ms);
-        /** Reports the open input before anything of it is read or decoded, on the main reader thread. */
-        void opened(final FFDecoder decoder);
-        /** Reports why the input could not open or keep playing, from a reader thread; never called for an abort. */
-        void failed(final Throwable cause);
-    }
-
     // THE READER OF AN INPUT: ITS THREAD, AND THE FLAG INTERRUPT READS FOR ITS CONTEXT, RAISED BY AN ABORT AND BY A SEEK THAT CUTS A
     // BLOCKED READ SHORT
     private static final class Reader {
@@ -1927,28 +1912,4 @@ public final class FFDecoder {
         private volatile Thread thread;
         private volatile boolean live; // PAST ITS OPEN: FROM THERE ON A SEEK MAY CUT ITS I/O SHORT
     }
-
-    /** A Vulkan device reference and whether libplacebo runs on it. */
-    public record Device(AVBufferRef ref, boolean filters) {}
-
-    /** Interleaved PCM layout an audio engine takes. */
-    public record Pcm(SampleType type, int channels) {}
-
-    /**
-     * The audio a player wants from a run: the source's separate {@code tracks}, the origin to play ({@link #MAIN}, a track
-     * index or {@link #AUTO}), the {@code stream} inside it (-1 for the best one) and the {@code language} the pick matches.
-     */
-    public record AudioChoice(List<Track> tracks, int track, int stream, String language) {
-        /** Origin of the main input's own audio. */
-        public static final int MAIN = -1;
-        /** Origin left to the decoder: the separate track of the language, else the first one, else the main input. */
-        public static final int AUTO = -2;
-
-        public AudioChoice {
-            tracks = tracks == null ? List.of() : List.copyOf(tracks);
-        }
-    }
-
-    /** An audio stream of an opened input: its origin ({@link AudioChoice#MAIN} or a track index), its index there, name and language tag, or null. */
-    public record AudioStream(int track, int stream, String name, String lang) {}
 }

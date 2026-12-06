@@ -1,3 +1,14 @@
+# 📦 UPDATE 3.0.4
+- 🐛 Fixed the black screen when another mod ships its own FFmpeg, such as Flashback 0.43.6
+  - The other mod's `org.bytedeco` classes used to answer for WaterMedia, so the natives failed to start with `(wm_err:4593)`
+  - WaterMedia now carries its FFmpeg 9.0.2 as a resource of its own jar and loads it in a private class loader, so both FFmpeg builds work side by side
+  - The other mod keeps recording and exporting with its own FFmpeg, untouched
+- 🐛 Fixed the game refusing to start when the class path holds another mod's `org.bytedeco` before WaterMedia
+- 🛠️ Vulkan decoding moved to the shared software path: frames of every accelerator come down to RAM and upload through the engine's planes, so the Vulkan engine no longer imports FFmpeg surfaces
+- ⚙️ NEW: `PlayerAPI.headlessSfxEngine()` and `HeadlessSFXEngine` record the PCM a player pushes, for headless checks
+- 🛠️ `Colorimetry` is public, so engines and extensions can read the color tags of a frame
+- 🛠️ The FFmpeg bindings and JavaCPP's own native now ship inside `watermedia.jar`; the Binaries mod keeps providing the FFmpeg natives and needs no update
+
 # 📦 UPDATE 3.0.3
 - ⚙️ NEW: `Container.MP3` and `Container.M4A` write audio-only files (experimental, like the rest of `CodecsAPI`)
 - ✨ **Download** in the app saves what you are playing or previewing as a file

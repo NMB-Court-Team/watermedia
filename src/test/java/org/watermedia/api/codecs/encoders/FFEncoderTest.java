@@ -1,5 +1,6 @@
 package org.watermedia.api.codecs.encoders;
 
+import org.watermedia.ffmpeg.FFEncoder;
 import org.bytedeco.ffmpeg.global.avcodec;
 import org.bytedeco.ffmpeg.global.avutil;
 import org.junit.jupiter.api.BeforeAll;

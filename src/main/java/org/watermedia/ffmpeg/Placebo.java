@@ -1,4 +1,4 @@
-package org.watermedia.api.codecs.decoders;
+package org.watermedia.ffmpeg;
 
 import org.bytedeco.ffmpeg.avfilter.AVBufferSrcParameters;
 import org.bytedeco.ffmpeg.avfilter.AVFilterContext;
@@ -9,7 +9,7 @@ import org.bytedeco.ffmpeg.avutil.AVRational;
 import org.bytedeco.ffmpeg.global.avfilter;
 import org.watermedia.WaterMedia;
 import org.watermedia.tools.DataTool;
-import org.watermedia.tools.FFTool;
+import org.watermedia.ffmpeg.FFTool;
 
 import static org.bytedeco.ffmpeg.global.avutil.AV_PIX_FMT_VULKAN;
 import static org.bytedeco.ffmpeg.global.avutil.av_buffer_ref;

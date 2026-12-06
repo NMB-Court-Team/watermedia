@@ -1,5 +1,6 @@
-package org.watermedia.tools;
+package org.watermedia.ffmpeg;
 
+import org.watermedia.tools.DataTool;
 import org.bytedeco.ffmpeg.avutil.AVClass;
 import org.bytedeco.ffmpeg.avutil.AVDictionary;
 import org.bytedeco.ffmpeg.global.avformat;
@@ -9,10 +10,12 @@ import org.bytedeco.javacpp.Pointer;
 import org.bytedeco.javacpp.PointerPointer;
 import org.watermedia.WaterMedia;
 import org.watermedia.api.util.PixelFormat;
+import org.watermedia.internal.ffmpeg.Pixels;
 import org.watermedia.api.util.SampleType;
 
 import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509TrustManager;
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -26,9 +29,6 @@ import static org.bytedeco.ffmpeg.global.avutil.*;
 
 /** FFmpeg helpers shared by the codecs and the FFmpeg player: pixel formats, native errors and strings, native origin and TLS. */
 public final class FFTool {
-    /** 8-bit packed BGRA, the layout every scaler conversion produces. */
-    public static final Pixels BGRA = new Pixels(PixelFormat.BGRA, 8);
-
     // NATIVE STATE, PUBLISHED ONCE WHEN FFMPEG STARTS AND KEPT FOR THE LIFE OF THE PROCESS
     private static volatile boolean bundled;
     private static volatile Certificates certificates;
@@ -49,7 +49,7 @@ public final class FFTool {
             case AV_PIX_FMT_NV12 -> new Pixels(PixelFormat.NV12, 8);
             case AV_PIX_FMT_NV21 -> new Pixels(PixelFormat.NV21, 8);
             // 8-BIT PACKED RGB
-            case AV_PIX_FMT_BGRA  -> BGRA;
+            case AV_PIX_FMT_BGRA  -> Pixels.BGRA;
             case AV_PIX_FMT_RGBA  -> new Pixels(PixelFormat.RGBA, 8);
             case AV_PIX_FMT_RGB24 -> new Pixels(PixelFormat.RGB, 8);
             // 8-BIT GRAYSCALE
@@ -254,11 +254,16 @@ public final class FFTool {
             throw new IllegalStateException(DataTool.errCode(WaterMedia.ERR_FFTOOL_TLS_NATIVE) + "Failed to configure native HTTPS verification");
     }
 
-    // ==========================================================================
-    // NESTED TYPES
-    // ==========================================================================
-    /** Engine pixel layout and sample precision of an FFmpeg pixel format. */
-    public record Pixels(PixelFormat format, int bits) {}
+    /** Joins the non-blank directories of a native search path, in order, skipping the null and empty ones. */
+    public static String join(final String... paths) {
+        final StringBuilder out = new StringBuilder();
+        for (final String path: paths) {
+            if (path == null || path.isBlank()) continue;
+            if (out.length() > 0) out.append(File.pathSeparatorChar);
+            out.append(path);
+        }
+        return out.toString();
+    }
 
     // THE PEM BUNDLE PATH AND THE SERIALIZED NESTED OPTIONS EVERY INPUT RECEIVES
     private record Certificates(String file, String protocols) {}

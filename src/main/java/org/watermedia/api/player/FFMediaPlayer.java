@@ -2,29 +2,24 @@ package org.watermedia.api.player;
 
 import org.apache.logging.log4j.Marker;
 import org.apache.logging.log4j.MarkerManager;
-import org.bytedeco.ffmpeg.avcodec.AVCodecContext;
-import org.bytedeco.ffmpeg.avutil.AVBufferRef;
-import org.bytedeco.ffmpeg.avutil.AVFrame;
-import org.bytedeco.ffmpeg.avutil.AVHWFramesContext;
-import org.bytedeco.ffmpeg.avutil.AVPixFmtDescriptor;
-import org.bytedeco.ffmpeg.swscale.SwsContext;
-import org.bytedeco.ffmpeg.global.avutil;
-import org.bytedeco.ffmpeg.global.swscale;
-import org.bytedeco.javacpp.BytePointer;
-import org.bytedeco.javacpp.IntPointer;
-import org.bytedeco.javacpp.Pointer;
 import org.lwjgl.system.MemoryUtil;
 import org.watermedia.WaterMedia;
 import org.watermedia.WaterMediaConfig;
-import org.watermedia.api.codecs.decoders.FFDecoder;
-import org.watermedia.api.codecs.decoders.FrameQueue;
 import org.watermedia.api.util.MathUtil;
 import org.watermedia.api.util.PixelFormat;
 import org.watermedia.api.util.MediaQuality;
 import org.watermedia.api.util.SampleType;
 import org.watermedia.api.util.Track;
+import org.watermedia.internal.ffmpeg.Backend;
+import org.watermedia.internal.ffmpeg.Decoder;
+import org.watermedia.internal.ffmpeg.DecoderHost;
+import org.watermedia.internal.ffmpeg.Ffmpeg;
+import org.watermedia.internal.ffmpeg.Frame;
+import org.watermedia.internal.ffmpeg.FrameSource;
+import org.watermedia.internal.ffmpeg.Pixels;
+import org.watermedia.internal.ffmpeg.Scaler;
+import org.watermedia.internal.ffmpeg.Types;
 import org.watermedia.tools.DataTool;
-import org.watermedia.tools.FFTool;
 import org.watermedia.tools.M3UTool;
 import org.watermedia.tools.ThreadTool;
 
@@ -38,11 +33,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ThreadFactory;
 
-import static org.bytedeco.ffmpeg.global.avutil.*;
 import static org.watermedia.WaterMedia.LOGGER;
 
 /**
- * MediaPlayer implementation over the FFmpeg {@link FFDecoder}.
+ * MediaPlayer implementation over the FFmpeg decoder.
  * <p>A lifecycle thread opens one decoder per run and consumes the frames its demux, video
  * and audio threads produce, pacing them on the {@link MasterClock}. HLS inputs add a
  * short-lived probe thread that classifies the playlist as live or VOD while playback
@@ -94,18 +88,10 @@ public final class FFMediaPlayer extends MediaPlayer {
     private static int players; // GUARDED BY THREADS
 
     // DECODER: ONE PER RUN (A QUALITY SWITCH OPENS ANOTHER), null BETWEEN RUNS
-    private volatile FFDecoder decoder;
-    private final FFDecoder.Host host = new Callbacks();
-
-    // CONVERSION: FORMAT CONVERSION AND/OR scale/LOD DOWNSCALE
-    private SwsContext swsContext;
-    // THE POOL OF THE LAST DECODED FRAME AND ITS SOFTWARE LAYOUT (CONSUME THREAD ONLY), MAPPED ONCE PER POOL
-    private long cachedFramesCtx;
-    private int cachedFramesFormat = AV_PIX_FMT_NONE;
-    private int swsInputFormat = AV_PIX_FMT_NONE;
-    private int swsInputWidth;
-    private int swsInputHeight;
-    private Colorimetry swsColor; // COLORIMETRY THE CURRENT CONTEXT CONVERTS TO BGRA WITH, null UNTIL SET
+    private volatile Decoder decoder;
+    private final DecoderHost host = new Callbacks();
+    // CONVERSION: THE ISOLATED SIDE'S FORMAT CONVERSION AND scale/LOD DOWNSCALE, ONE PER RUN
+    private Scaler scaler;
 
     // THREADS: lifecycleLock SERIALIZES start()/stop()/release() AGAINST EACH OTHER; IT IS NEVER
     // HELD ACROSS A JOIN, SO A LIFECYCLE PUBLISHING ITS LAST STATUS CANNOT DEADLOCK A RELEASE
@@ -138,11 +124,6 @@ public final class FFMediaPlayer extends MediaPlayer {
     private volatile AudioTrack audioTrack;
     private volatile AudioTrack audioPick;
 
-    // SWS DESTINATION FRAME (LAZY-INIT, ONLY WHEN sws_scale IS NEEDED)
-    private AVFrame scaledFrame;
-    // A FRAME DECODED ON THE ENGINE'S DEVICE IN A LAYOUT IT CANNOT SAMPLE, BROUGHT DOWN TO RAM (LAZY-INIT)
-    private AVFrame downloadedFrame;
-
     // ROTATING PLANE POOL FOR UPLOADS: FrameQueue RECYCLES FRAME DATA AFTER next() AND THE RENDER THREAD MAY RUN A QUEUED
     // UPLOAD AFTER SEVERAL LATER FRAMES (~1ms APART), SO ONE BUFFER SET WOULD TEAR MID-READ; THE SETS COVER THE REALISTIC
     // BURST DEPTH (POST-HITCH CATCH-UP ≈ skipThreshold)
@@ -168,10 +149,10 @@ public final class FFMediaPlayer extends MediaPlayer {
     private int colorHeight;
     private Colorimetry frameColor;
     private boolean uploadRefused; // THE ENGINE REFUSED THE LAST LAYOUT: FRAMES DROP UNTIL IT CHANGES
-    // FFTool.Pixels CACHE (CONSUME THREAD ONLY): THE STREAM PIXEL FORMAT IS STABLE, SO MAP ONCE PER
-    // FORMAT CHANGE INSTEAD OF ALLOCATING A MAPPING EVERY FRAME IN THE UPLOAD HOT PATH.
+    // UPLOAD MAPPING CACHE (CONSUME THREAD ONLY): THE STREAM PIXEL FORMAT IS STABLE, SO MAP ONCE PER
+    // FORMAT CHANGE INSTEAD OF ASKING EVERY FRAME IN THE UPLOAD HOT PATH.
     private int cachedUploadFmt = Integer.MIN_VALUE;
-    private FFTool.Pixels cachedUploadMapping;
+    private Pixels cachedUploadMapping;
 
     // WHAT THE RUN PLAYS (LIFECYCLE THREAD ONLY): THE DECODER GENERATION AND THE CLOCK EPOCH, WHETHER THEIR FRAMES LANDED (THE CLOCK RUNS
     // FROM FRAMES EVERY STREAM HAS) AND THE FLOOR SENT TO THE DECODER, BELOW WHICH NOTHING PLAYS
@@ -227,7 +208,7 @@ public final class FFMediaPlayer extends MediaPlayer {
     public void release() {
         // FAIL FAST FROM THE PLAYER'S OWN THREADS BEFORE TOUCHING ANY STATE, SO THE HOST CAN RETRY LATER
         final Thread caller = Thread.currentThread();
-        final FFDecoder decoder = this.decoder;
+        final Decoder decoder = this.decoder;
         if (caller == this.lifecycleThread || decoder != null && decoder.owns(caller))
             throw new IllegalStateException(DataTool.errCode(WaterMedia.ERR_FFPLAYER_RELEASE_CALLBACK) + "Failed to release the player from a playback callback, release it from its host thread");
         // ONE RELEASE AT A TIME: A CONCURRENT SECOND CALL WAITS AND THEN FINDS THE WORK DONE. STOPPED AND WHATEVER THE PIPELINE
@@ -266,7 +247,7 @@ public final class FFMediaPlayer extends MediaPlayer {
     @Override
     public boolean pause(final boolean paused) {
         // THE ORIGIN CUTS A SEGMENT DOWNLOAD LEFT IDLE AND FFMPEG SKIPS ITS REST: A LONG HOLD RESUMES BY READING AGAIN
-        final FFDecoder decoder = this.decoder;
+        final Decoder decoder = this.decoder;
         final long heldMs = this.clock.heldMs();
         final boolean reread = !paused && heldMs >= REREAD_HOLD_MS && decoder != null && decoder.hls() && this.canSeek()
                 && !decoder.ended() && this.clock.reread();
@@ -363,7 +344,7 @@ public final class FFMediaPlayer extends MediaPlayer {
         // A PIPELINE THAT IS PLAYING OR PAUSED IS KEEPING UP, AND ONE THAT READ ITS INPUT TO THE END HAS NOTHING LEFT TO WAIT FOR.
         // LOADING AND BUFFERING REPORT THE STREAM WITH THE LEAST QUEUED, AGAINST THE MEDIA THE PLAYER WAITS FOR
         final Status status = this.clock.status();
-        final FFDecoder decoder = this.decoder;
+        final Decoder decoder = this.decoder;
         if (decoder == null) return 0;
         if (this.opened && (status == Status.PLAYING || status == Status.PAUSED || decoder.ended())) return 100;
         final long wanted = Math.max(CUSHION_MS, this.cushionMs);
@@ -421,7 +402,7 @@ public final class FFMediaPlayer extends MediaPlayer {
 
     /** Whether the active video pipeline decodes on the GPU (a hardware decoder is in use). */
     public boolean hwAccel() {
-        final FFDecoder decoder = this.decoder;
+        final Decoder decoder = this.decoder;
         return decoder != null && decoder.hardware();
     }
 
@@ -505,7 +486,7 @@ public final class FFMediaPlayer extends MediaPlayer {
         final Thread lifecycle = this.lifecycleThread;
         if (lifecycle != null) {
             LOGGER.debug(IT, "Stop requested (status={}, clock={}ms)", this.clock.status(), this.clock.timeMs());
-            final FFDecoder decoder = this.decoder;
+            final Decoder decoder = this.decoder;
             if (decoder != null) decoder.abort(); // ABORT BLOCKING NATIVE I/O (OPEN/READ) ASAP
             lifecycle.interrupt();
             return true;
@@ -542,7 +523,7 @@ public final class FFMediaPlayer extends MediaPlayer {
 
     // COPIES THE FRAME PLANES INTO A POOLED BUFFER SET AND UPLOADS IT: GLEngine MAY RUN THE UPLOAD LATER ON THE RENDER THREAD,
     // BUT FrameQueue.next() RECYCLES THE FRAME DATA. STRIDES ARE IN BYTES (FFMPEG LINESIZE CONVENTION)
-    private void uploadNativePlanes(final AVFrame frame, final PixelFormat cs, final int height) {
+    private void uploadPlanes(final Frame frame, final PixelFormat cs, final int height) {
         if (this.gfx == null) return;
         // QUERY THE ENGINE'S BUFFER ALIGNMENT ONCE: NON-ZERO ASKS FOR PAGE-ALIGNED POOLS SO A ZERO-COPY ENGINE CAN IMPORT THE HOST POINTER
         if (this.planeAlign < 0) this.planeAlign = this.gfx.alignment();
@@ -558,13 +539,13 @@ public final class FFMediaPlayer extends MediaPlayer {
         final ByteBuffer[] bufs = new ByteBuffer[cs.planes()];
         final int[] strides = new int[bufs.length];
         for (int i = 0; i < bufs.length; i++) {
-            strides[i] = frame.linesize(i);
+            strides[i] = frame.lineSize(i);
             final long size = (long) strides[i] * cs.planeHeight(i, height);
             planes[i] = this.ensurePlane(planes[i], size);
-            // DIRECT NATIVE-TO-NATIVE COPY, NO WRAPPER ByteBuffer PER PLANE PER FRAME; CLEARED FIRST SO memAddress IS THE BASE
-            final BytePointer src = frame.data(i);
+            // DIRECT NATIVE-TO-NATIVE COPY, NO WRAPPER PER PLANE PER FRAME; CLEARED FIRST SO memAddress IS THE BASE
+            final ByteBuffer src = frame.plane(i);
             planes[i].clear();
-            MemoryUtil.memCopy(src.address() + src.position(), MemoryUtil.memAddress(planes[i]), size);
+            MemoryUtil.memCopy(MemoryUtil.memAddress(src), MemoryUtil.memAddress(planes[i]), size);
             planes[i].limit((int) size);
             bufs[i] = planes[i];
         }
@@ -588,79 +569,47 @@ public final class FFMediaPlayer extends MediaPlayer {
         return ByteBuffer.allocateDirect((int) needed);
     }
 
-    // LAZY-INIT SWS RESOURCES FOR FORMAT CONVERSION AND/OR DOWNSCALE. RETURNS FALSE IF INIT FAILS.
-    private boolean ensureScaler(final int srcWidth, final int srcHeight, final int srcFormat,
-                                 final int dstWidth, final int dstHeight, final int dstFormat, final Colorimetry color) {
-        // (RE)ALLOCATE THE DESTINATION FRAME ON FIRST USE OR A TARGET CHANGE, AND TRACK IT: AFTER A REALLOC THE scaledFrame
-        // CHECKS BELOW ALWAYS MATCH, SO AN UNTRACKED ONE KEEPS A SWS CONTEXT FOR THE OLD TARGET (HEAP CORRUPTION IN sws_scale)
-        boolean frameRecreated = false;
-        if (this.scaledFrame == null
-                || this.scaledFrame.width() != dstWidth
-                || this.scaledFrame.height() != dstHeight
-                || this.scaledFrame.format() != dstFormat) {
-            if (this.scaledFrame != null) avutil.av_frame_free(this.scaledFrame);
-            this.scaledFrame = avutil.av_frame_alloc();
-            this.scaledFrame.format(dstFormat);
-            this.scaledFrame.width(dstWidth);
-            this.scaledFrame.height(dstHeight);
-            if (avutil.av_frame_get_buffer(this.scaledFrame, 32) < 0) {
-                LOGGER.error(IT, DataTool.errCode(WaterMedia.ERR_FFPLAYER_SCALED_ALLOC) + "Failed to allocate scaled frame buffer");
-                avutil.av_frame_free(this.scaledFrame);
-                this.scaledFrame = null;
-                return false;
-            }
-            frameRecreated = true;
+    // THE UPLOAD LAYOUT OF AN FFMPEG PIXEL FORMAT, MAPPED ONCE PER FORMAT CHANGE (CONSUME THREAD ONLY)
+    private Pixels pixels(final int avFormat) {
+        if (avFormat != this.cachedUploadFmt) {
+            this.cachedUploadFmt = avFormat;
+            this.cachedUploadMapping = ffmpeg().pixels(avFormat);
         }
-
-        // (RE)CREATE SWS CONTEXT ON SOURCE FORMAT/DIMENSION CHANGE
-        if (this.swsContext == null || this.swsInputFormat != srcFormat
-                || this.swsInputWidth != srcWidth || this.swsInputHeight != srcHeight || frameRecreated)
-            this.recreateSwsContext(srcWidth, srcHeight, srcFormat, dstWidth, dstHeight, dstFormat);
-
-        // BGRA OUTPUT NEEDS THE SOURCE MATRIX AND RANGE, OR SWS CONVERTS EVERY YUV FRAME AS BT.601; IT CANNOT TONE MAP, SO
-        // HDR REACHES SOFTWARE ENGINES UNMAPPED. YUV OUTPUT KEEPS ITS SAMPLES AND THE ENGINE CONVERTS THEM
-        if (this.swsContext != null && dstFormat == AV_PIX_FMT_BGRA && !color.equals(this.swsColor)) {
-            final IntPointer coefficients = swscale.sws_getCoefficients(switch (color.matrix()) {
-                case BT601 -> swscale.SWS_CS_ITU601;
-                case BT709 -> swscale.SWS_CS_ITU709;
-                case BT2020 -> swscale.SWS_CS_BT2020;
-            });
-            final int details = swscale.sws_setColorspaceDetails(this.swsContext, coefficients, color.full() ? 1 : 0, coefficients, 1, 0, 1 << 16, 1 << 16);
-            if (details < 0) LOGGER.warn(IT, "The scaler refused {} (code {}) and keeps its default colorimetry", color, details);
-            this.swsColor = color;
-        }
-        return this.swsContext != null;
+        return this.cachedUploadMapping;
     }
+
+    // THE ISOLATED FFMPEG SIDE THAT OWNS THE BINDINGS AND THE NATIVES
+    private static Ffmpeg ffmpeg() { return Backend.get(); }
 
     // EAGER AUDIO UPLOADS WHILE THE CLOCK RUNS, LIFECYCLE LOOP ONLY (A SECOND CONSUMER RACES THE PIPELINE). THE ENGINE
     // POOL IS THE BACKPRESSURE AND THE CLOCK TRACKS THE AUDIBLE POSITION; A JUST-IN-TIME GATE
     // UNDERRUNS ON EVERY HICCUP; AUDIO_MAX_LEAD_SEC ONLY CAPS RUNAWAY PTS JUMPS.
-    private boolean drainAudio(final FFDecoder decoder) {
+    private boolean drainAudio(final Decoder decoder) {
         if (this.sfx == null || !decoder.audio()) return false;
-        final FrameQueue frames = decoder.audioFrames();
+        final FrameSource frames = decoder.audioFrames();
         boolean didWork = false;
         while (true) {
-            final FrameQueue.Slot slot = frames.peek();
+            final Frame slot = frames.peek();
             if (slot == null) break;
 
             // LEFT BEHIND BY A SEEK, OR ENDS BEFORE THE FLOOR
-            if (slot.generation != this.generation || slot.ptsMs + slot.durationMs <= this.floorMs) {
+            if (slot.generation() != this.generation || slot.ptsMs() + slot.durationMs() <= this.floorMs) {
                 frames.next();
                 didWork = true;
                 continue;
             }
-            if (slot.ptsMs / 1_000.0 - this.clock.time() > AUDIO_MAX_LEAD_SEC) break;
+            if (slot.ptsMs() / 1_000.0 - this.clock.time() > AUDIO_MAX_LEAD_SEC) break;
 
-            final long framePtsMs = slot.ptsMs;
-            final long frameDurationMs = slot.durationMs;
+            final long framePtsMs = slot.ptsMs();
+            final long frameDurationMs = slot.durationMs();
 
             // THE DECODER QUEUES INTERLEAVED PCM IN THE LAYOUT THE ENGINE WAS FORMATTED WITH
-            final int bytesPerSample = av_get_bytes_per_sample(slot.frame.format());
-            final int dataSize = slot.frame.nb_samples() * slot.frame.ch_layout().nb_channels() * bytesPerSample;
-            final ByteBuffer audioData = slot.frame.data(0)
-                    .limit(dataSize)
-                    .asBuffer()
-                    .clear();
+            final ByteBuffer audioData = slot.samples();
+            if (audioData == null) {
+                frames.next();
+                didWork = true;
+                continue;
+            }
 
             // ENGINE FULL: ITS BUFFER POOL IS THE BACKPRESSURE; STOP UNTIL IT FREES SLOTS
             if (!this.sfx.upload(audioData)) {
@@ -731,9 +680,9 @@ public final class FFMediaPlayer extends MediaPlayer {
                     continue;
                 }
 
-                final FFDecoder decoder = this.decoder;
-                final FrameQueue videoFrames = decoder.videoFrames();
-                final FrameQueue audioFrames = decoder.audioFrames();
+                final Decoder decoder = this.decoder;
+                final FrameSource videoFrames = decoder.videoFrames();
+                final FrameSource audioFrames = decoder.audioFrames();
                 final boolean videoOn = this.gfx != null && decoder.video();
                 final boolean audioOn = this.sfx != null && decoder.audio();
                 if (this.settled && (current == Status.PLAYING || current == Status.PAUSED)) playMs = this.clock.timeMs();
@@ -765,15 +714,15 @@ public final class FFMediaPlayer extends MediaPlayer {
                 final boolean ended = decoder.ended();
 
                 // WHAT A SEEK OR THE FLOOR LEFT BEHIND NEVER PLAYS, NOR COUNTS AS SOMETHING TO PLAY
-                FrameQueue.Slot videoHead;
+                Frame videoHead;
                 while ((videoHead = videoFrames.peek()) != null
-                        && (videoHead.generation != this.generation || videoHead.ptsMs + videoHead.durationMs <= this.floorMs)) {
-                    if (videoHead.generation == this.generation) this.totalSkippedFrames++;
+                        && (videoHead.generation() != this.generation || videoHead.ptsMs() + videoHead.durationMs() <= this.floorMs)) {
+                    if (videoHead.generation() == this.generation) this.totalSkippedFrames++;
                     videoFrames.next();
                 }
-                FrameQueue.Slot audioHead;
+                Frame audioHead;
                 while ((audioHead = audioFrames.peek()) != null
-                        && (audioHead.generation != this.generation || audioHead.ptsMs + audioHead.durationMs <= this.floorMs))
+                        && (audioHead.generation() != this.generation || audioHead.ptsMs() + audioHead.durationMs() <= this.floorMs))
                     audioFrames.next();
 
                 if (ended && videoHead == null && audioHead == null) {
@@ -858,20 +807,20 @@ public final class FFMediaPlayer extends MediaPlayer {
                     }
                     // WHAT A STREAM HAS BEFORE THE START OF THE OTHER IS DROPPED, HERE AND IN ITS DECODER, AND THE WAIT GOES ON. THE SOUND A
                     // REBUFFER LEFT IN THE ENGINE PLAYS FIRST, SO THE SOUND STARTS WHERE IT IS AUDIBLE (A SEEK FLUSHED THE ENGINE)
-                    final long videoStart = videoHead != null ? videoHead.ptsMs : Long.MIN_VALUE;
-                    final long audioStart = audioHead != null ? audioHead.ptsMs - (audioOn ? this.sfx.pendingMs() : 0L) : Long.MIN_VALUE;
+                    final long videoStart = videoHead != null ? videoHead.ptsMs() : Long.MIN_VALUE;
+                    final long audioStart = audioHead != null ? audioHead.ptsMs() - (audioOn ? this.sfx.pendingMs() : 0L) : Long.MIN_VALUE;
                     // FROM THE BEGINNING NOTHING IS DROPPED: A STREAM THAT STARTS LATE (A DELAYED AUDIO TRACK) JOINS WHEN IT STARTS, AND
                     // THE CLOCK NEVER STARTS BEFORE 0 FOR THE PRE-ROLL OF A CODEC
                     final long start = this.fromStart && videoHead != null && audioHead != null ? Math.max(0L, Math.min(videoStart, audioStart)) : Math.max(videoStart, audioStart);
-                    if (videoHead != null && videoHead.ptsMs + videoHead.durationMs <= start || audioHead != null && audioHead.ptsMs + audioHead.durationMs <= start) {
+                    if (videoHead != null && videoHead.ptsMs() + videoHead.durationMs() <= start || audioHead != null && audioHead.ptsMs() + audioHead.durationMs() <= start) {
                         this.floorMs = start;
                         decoder.floor(this.generation, start);
                         continue;
                     }
                     landing = true;
                     landMs = start != Long.MIN_VALUE ? start : this.clock.timeMs();
-                    if (videoHead != null) landVideoMs = videoHead.ptsMs;
-                    if (audioHead != null) landAudioMs = audioHead.ptsMs;
+                    if (videoHead != null) landVideoMs = videoHead.ptsMs();
+                    if (audioHead != null) landAudioMs = audioHead.ptsMs();
                 }
 
                 boolean didWork = false;
@@ -910,15 +859,15 @@ public final class FFMediaPlayer extends MediaPlayer {
                 if (!landing) didWork |= this.drainAudio(decoder);
                 final long afterAudio = System.nanoTime();
 
-                // VIDEO: ONE FRAME PER ITERATION (INLINED POLL: A/V SYNC, ADAPTIVE DROP, THEN
-                // UPLOAD VIA NATIVE PLANES OR sws_scale). A SECOND CONSUMER ON THIS QUEUE WOULD RACE.
+                // VIDEO: ONE FRAME PER ITERATION (INLINED POLL: A/V SYNC, ADAPTIVE DROP, THEN UPLOAD). A SECOND CONSUMER
+                // ON THIS QUEUE WOULD RACE.
                 if (videoOn) {
                     while (true) {
-                        final FrameQueue.Slot slot = videoFrames.peek();
+                        final Frame slot = videoFrames.peek();
                         if (slot == null) break;
 
                         // LEFT BEHIND BY A SEEK, OR ENDS BEFORE THE FLOOR
-                        if (slot.generation != this.generation || slot.ptsMs + slot.durationMs <= this.floorMs) {
+                        if (slot.generation() != this.generation || slot.ptsMs() + slot.durationMs() <= this.floorMs) {
                             videoFrames.next();
                             continue;
                         }
@@ -926,7 +875,7 @@ public final class FFMediaPlayer extends MediaPlayer {
                         // A/V SYNC, BYPASSED BY THE LANDING: ITS FRAME IS THE ONE THE CLOCK IS ABOUT TO START ON, AND IT GOES UP EVEN
                         // WHEN THE LANDING RESOLVES INTO PAUSED, SO A SEEK ON A PAUSED PLAYER SHOWS ITS TARGET
                         final double clockSec = this.clock.time();
-                        final double frameSec = slot.ptsMs / 1_000.0;
+                        final double frameSec = slot.ptsMs() / 1_000.0;
                         final double diff = frameSec - clockSec;
 
                         if (!landing && diff > AV_SYNC_TOO_EARLY_SEC) break;
@@ -943,7 +892,7 @@ public final class FFMediaPlayer extends MediaPlayer {
                         // ADAPTIVE FRAME DROP
                         final double frameDurSec = this.clock.frameDurationSec();
                         if (!landing && renderDebtSec >= frameDurSec) {
-                            final FrameQueue.Slot nextSlot = videoFrames.peekNext();
+                            final Frame nextSlot = videoFrames.peekNext();
                             if (nextSlot != null) {
                                 renderDebtSec -= frameDurSec;
                                 videoFrames.next();
@@ -952,112 +901,33 @@ public final class FFMediaPlayer extends MediaPlayer {
                             }
                         }
 
-                        // scale/LOD MAY REQUIRE A DOWNSCALE BEFORE UPLOAD; THE TARGET IS RESOLVED PER FRAME, SO HOT LOD
-                        // CHANGES APPLY WITHOUT TOUCHING THE DECODE PIPELINE OR THE CLOCK. A FRAME DECODED FOR THE VULKAN
-                        // ENGINE CARRIES THE LAYOUT OF ITS POOL AND IS SAMPLED ON THE GPU, SCALED BY THE ENGINE
-                        final boolean decoded = slot.format == AV_PIX_FMT_VULKAN;
-                        AVFrame uploadFrame = slot.frame;
-                        int layout = slot.format;
-                        if (decoded) {
-                            final Pointer pool = slot.frame.hw_frames_ctx().data();
-                            if (pool.address() != this.cachedFramesCtx) {
-                                this.cachedFramesCtx = pool.address();
-                                this.cachedFramesFormat = new AVHWFramesContext(pool).sw_format();
-                            }
-                            layout = this.cachedFramesFormat;
+                        // SCALE/LOD MAY REQUIRE A DOWNSCALE OR A CONVERSION BEFORE UPLOAD; THE TARGET IS RESOLVED PER FRAME, SO HOT
+                        // LOD CHANGES APPLY WITHOUT TOUCHING THE DECODE PIPELINE OR THE CLOCK. THE ISOLATED SIDE OWNS THE
+                        // CONVERSION: IT DOWNLOADS HARDWARE SURFACES, KEEPS THE NATIVE LAYOUT WHEN THE ENGINE TAKES IT, AND
+                        // FALLS BACK TO BGRA WHEN IT DOES NOT
+                        final int targetW = scaled(slot.width(), this.scaleWidth, this.lod.percent());
+                        final int targetH = scaled(slot.height(), this.scaleHeight, this.lod.percent());
+                        final Frame upload = this.scaler.prepare(slot, targetW, targetH, this.gfx::supports);
+                        if (upload == null) {
+                            if (!this.decodedWarned) LOGGER.error(IT, DataTool.errCode(WaterMedia.ERR_FFPLAYER_GPU_FRAMES) + "Failed to read decoded frames in {} due to frames that can neither be sampled nor downloaded, frames are dropped",
+                                    ffmpeg().pixelFormatName(slot.format()));
+                            this.decodedWarned = true;
+                            videoFrames.next();
+                            this.totalSkippedFrames++;
+                            break;
                         }
-                        if (layout != this.cachedUploadFmt) {
-                            this.cachedUploadFmt = layout;
-                            this.cachedUploadMapping = FFTool.pixels(layout);
+                        final Pixels mapping = this.pixels(upload.format());
+                        if (mapping == null) {
+                            // NO ENGINE LAYOUT FOR THIS PIXEL FORMAT: UNUSABLE, COUNTED AS SKIPPED SO THE ZERO-FRAME CHECK STAYS ACCURATE
+                            videoFrames.next();
+                            this.totalSkippedFrames++;
+                            break;
                         }
-                        FFTool.Pixels mapping = this.cachedUploadMapping;
-                        // ENGINE CAN'T TAKE THIS PLANAR FORMAT DIRECTLY (E.G. VULKAN WITHOUT GPU YUV CONVERSION):
-                        // DROP TO null SO THE BLOCK BELOW CONVERTS TO BGRA VIA sws BEFORE UPLOAD
-                        if (mapping != null && !this.gfx.supports(mapping.format(), mapping.bits())) mapping = null;
-                        // A POOL LAYOUT THE ENGINE CANNOT SAMPLE, OR A TWIN'S POOL ITS DEVICE CANNOT IMPORT, COMES DOWN TO RAM, COLOR TAGS
-                        // INCLUDED, AND FOLLOWS THE SOFTWARE PATH
-                        boolean sampled = decoded;
-                        if (decoded && (mapping == null || this.gfx instanceof final VKEngine vk && !vk.samples(slot.frame))) {
-                            if (this.downloadedFrame == null) this.downloadedFrame = avutil.av_frame_alloc();
-                            if (av_hwframe_transfer_data(this.downloadedFrame, slot.frame, 0) < 0) {
-                                if (!this.decodedWarned) LOGGER.error(IT, DataTool.errCode(WaterMedia.ERR_FFPLAYER_GPU_FRAMES) + "Failed to read GPU decoded frames in {} due to frames that can neither be sampled nor downloaded, frames are dropped",
-                                        FFTool.string(av_get_pix_fmt_name(layout), layout));
-                                this.decodedWarned = true;
-                                videoFrames.next();
-                                this.totalSkippedFrames++;
-                                break;
-                            }
-                            this.downloadedFrame.colorspace(slot.frame.colorspace()).color_range(slot.frame.color_range())
-                                    .chroma_location(slot.frame.chroma_location()).color_trc(slot.frame.color_trc())
-                                    .color_primaries(slot.frame.color_primaries());
-                            uploadFrame = this.downloadedFrame;
-                            layout = uploadFrame.format();
-                            mapping = FFTool.pixels(layout);
-                            if (mapping != null && !this.gfx.supports(mapping.format(), mapping.bits())) mapping = null;
-                            sampled = false;
-                        }
-                        final int targetW = scaled(slot.width, this.scaleWidth, this.lod.percent());
-                        final int targetH = scaled(slot.height, this.scaleHeight, this.lod.percent());
-
-                        int uploadW = slot.width;
-                        int uploadH = slot.height;
-                        // THE TAGS RARELY CHANGE: PACKED WITH THE FORMAT (12 BITS EACH, 4 FOR RANGE AND SITING) THEY GATE THE REMAP
-                        final long tags = (layout & 0xFFFL) | (uploadFrame.colorspace() & 0xFFFL) << 12
-                                | (uploadFrame.color_range() & 0xFL) << 24 | (uploadFrame.chroma_location() & 0xFL) << 28
-                                | (uploadFrame.color_trc() & 0xFFFL) << 32 | (uploadFrame.color_primaries() & 0xFFFL) << 44;
-                        if (tags != this.colorTags || slot.width != this.colorWidth || slot.height != this.colorHeight) {
-                            this.frameColor = colorimetry(layout, slot.width, slot.height, uploadFrame.colorspace(),
-                                    uploadFrame.color_range(), uploadFrame.chroma_location(), uploadFrame.color_trc(), uploadFrame.color_primaries());
-                            this.colorTags = tags;
-                            this.colorWidth = slot.width;
-                            this.colorHeight = slot.height;
-                        }
-                        final Colorimetry color = this.frameColor;
+                        final int uploadW = upload.width();
+                        final int uploadH = upload.height();
+                        final Colorimetry color = upload.colorimetry();
 
                         final long workStart = System.nanoTime();
-                        if (sampled) {
-                            // THE ENGINE SAMPLES THE POOL IMAGE IN PLACE AND SCALES TO THE TARGET AS IT CONVERTS
-                            uploadW = targetW;
-                            uploadH = targetH;
-                        } else if (mapping == null || targetW != slot.width || targetH != slot.height) {
-                            // SWS PATH: DOWNSCALE AND/OR CONVERT, KEEPING THE NATIVE FORMAT WHEN SWS CAN WRITE IT (NO BGRA
-                            // EXPANSION, FEWER UPLOADED BYTES); UNSUPPORTED OUTPUTS CONVERT TO BGRA INSTEAD
-                            final int dstFormat = mapping != null && swscale.sws_isSupportedOutput(layout) != 0
-                                    ? layout : AV_PIX_FMT_BGRA;
-                            if (this.ensureScaler(slot.width, slot.height, layout, targetW, targetH, dstFormat, color)) {
-                                final int result = swscale.sws_scale(
-                                        this.swsContext,
-                                        uploadFrame.data(),
-                                        uploadFrame.linesize(),
-                                        0,
-                                        slot.height,
-                                        this.scaledFrame.data(),
-                                        this.scaledFrame.linesize()
-                                );
-
-                                if (result <= 0) {
-                                    LOGGER.error(IT, DataTool.errCode(WaterMedia.ERR_FFPLAYER_SWS_SCALE) + "Failed to scale the frame with sws_scale: result={}, fmt={}, size={}x{} -> {}x{}",
-                                            result, slot.format, slot.width, slot.height, targetW, targetH);
-                                    // COUNT AS SKIPPED: THE FRAME WAS DECODED BUT DROPPED HERE, SO THE
-                                    // ZERO-FRAME → ERROR CHECK MUST NOT MISTAKE THIS FOR A DEAD DECODER
-                                    videoFrames.next();
-                                    this.totalSkippedFrames++;
-                                    break;
-                                }
-
-                                uploadFrame = this.scaledFrame;
-                                uploadW = targetW;
-                                uploadH = targetH;
-                                if (dstFormat == AV_PIX_FMT_BGRA) mapping = FFTool.BGRA;
-                            } else if (mapping == null) {
-                                // NO CONVERTER AND NO NATIVE UPLOAD: THE FRAME IS UNUSABLE.
-                                // COUNT AS SKIPPED SO THE ZERO-FRAME → ERROR CHECK STAYS ACCURATE.
-                                videoFrames.next();
-                                this.totalSkippedFrames++;
-                                break;
-                            }
-                            // SCALER UNAVAILABLE BUT THE FORMAT UPLOADS NATIVELY: DEGRADE TO SOURCE SIZE
-                        }
 
                         // FORMAT CHANGE DETECTION: RECONFIGURE GFXEngine; A REFUSED LAYOUT DROPS FRAMES UNTIL IT CHANGES. RGB
                         // LAYOUTS UPLOAD AS THEY ARE, SO ONLY YUV AND GRAY RECONFIGURE ON A COLOR CHANGE
@@ -1073,7 +943,7 @@ public final class FFMediaPlayer extends MediaPlayer {
                             this.lastColor = color;
                             if (!this.uploadRefused)
                                 LOGGER.debug(IT, "GFX format: {} {}x{} {}bit {} (source={}x{})",
-                                        mapping.format(), uploadW, uploadH, mapping.bits(), color, slot.width, slot.height);
+                                        mapping.format(), uploadW, uploadH, mapping.bits(), color, slot.width(), slot.height());
                             else if (!this.refusedWarned) {
                                 this.refusedWarned = true;
                                 LOGGER.error(IT, DataTool.errCode(WaterMedia.ERR_FFPLAYER_GFX_REFUSED) + "Failed to upload the frame, the graphics engine refused {} {}x{} {}bit and frames are dropped until the layout changes",
@@ -1081,10 +951,9 @@ public final class FFMediaPlayer extends MediaPlayer {
                             }
                         }
                         // A REFUSED LAYOUT SKIPS ONLY THE UPLOAD: THE FRAME IS STILL CONSUMED AND THE CLOCK ADVANCES, SO
-                        // PLAYBACK AND LOOPING KEEP THEIR PACE (COUNTED AS SKIPPED FOR THE ZERO-FRAME → ERROR CHECK)
+                        // PLAYBACK AND LOOPING KEEP THEIR PACE (COUNTED AS SKIPPED FOR THE ZERO-FRAME -> ERROR CHECK)
                         if (this.uploadRefused) this.totalSkippedFrames++;
-                        else if (sampled && this.gfx instanceof final VKEngine vk) vk.upload(slot.frame);
-                        else this.uploadNativePlanes(uploadFrame, mapping.format(), uploadH);
+                        else this.uploadPlanes(upload, mapping.format(), uploadH);
 
                         // TRACK RENDER DEBT (CONVERT+UPLOAD TIME VS FRAME BUDGET)
                         final double workSec = (System.nanoTime() - workStart) / 1_000_000_000.0;
@@ -1205,7 +1074,7 @@ public final class FFMediaPlayer extends MediaPlayer {
             if (slowCount > 0)
                 LOGGER.warn(IT, SLOW_REPORT, slowCount, (System.nanoTime() - started) / 1_000_000, slowWorstMs, slowAudioMs, slowVideoMs, slowFrameMs);
             // THE FIELD KEEPS THE DECODER UNTIL ITS THREADS ARE JOINED, SO release() STILL REJECTS A LISTENER RUNNING ON ONE OF THEM
-            final FFDecoder decoder = this.decoder;
+            final Decoder decoder = this.decoder;
             if (decoder != null) decoder.close();
             this.decoder = null;
             this.cleanup();
@@ -1219,10 +1088,11 @@ public final class FFMediaPlayer extends MediaPlayer {
         super.quality(this.source.qualityOf(uri));
         LOGGER.debug(IT, "Resolved quality {}", this.quality);
         final AudioTrack pick = this.audioPick;
-        final FFDecoder.AudioChoice audio = this.sfx == null ? null : pick == null
-                ? new FFDecoder.AudioChoice(this.source.audioTracks(), FFDecoder.AudioChoice.AUTO, -1, this.audioLanguage())
-                : new FFDecoder.AudioChoice(this.source.audioTracks(), pick.track(), pick.stream(), pick.lang() != null ? pick.lang() : this.audioLanguage());
-        final FFDecoder decoder = new FFDecoder(this.group, uri, this.source.headers(), this.gfx != null, audio, this.host);
+        final Types.AudioChoice audio = this.sfx == null ? null : pick == null
+                ? new Types.AudioChoice(this.source.audioTracks(), Types.AudioChoice.AUTO, -1, this.audioLanguage())
+                : new Types.AudioChoice(this.source.audioTracks(), pick.track(), pick.stream(), pick.lang() != null ? pick.lang() : this.audioLanguage());
+        this.scaler = ffmpeg().scaler();
+        final Decoder decoder = ffmpeg().decoder(this.group, uri, this.source.headers(), this.gfx != null, audio, this.host);
         // THE POSITION ASKED FOR SO FAR IS WHERE THE DECODER OPENS, SO IT NEVER READS FROM THE BEGINNING FIRST. A SEEK THAT COMES
         // WHILE IT OPENS STAYS PENDING FOR THE CONSUMPTION LOOP
         final MasterClock.Seek initial = this.clock.consumeSeek();
@@ -1239,7 +1109,7 @@ public final class FFMediaPlayer extends MediaPlayer {
 
     // JOINS THE DECODER'S THREADS BEFORE THE RUN PUBLISHES ITS LAST STATUS
     private void stopDecoder() {
-        final FFDecoder decoder = this.decoder;
+        final Decoder decoder = this.decoder;
         if (decoder != null) decoder.stop();
     }
 
@@ -1253,7 +1123,7 @@ public final class FFMediaPlayer extends MediaPlayer {
 
         // THE OLD DECODER STAYS IN THE FIELD UNTIL open() REPLACES IT, AS IN THE LIFECYCLE'S TEARDOWN
         this.clock.transition(Status.BUFFERING);
-        final FFDecoder old = this.decoder;
+        final Decoder old = this.decoder;
         if (old != null) old.close();
         this.cleanup();
 
@@ -1271,60 +1141,10 @@ public final class FFMediaPlayer extends MediaPlayer {
         LOGGER.info(IT, "Switched to quality {} and audio {}", this.quality, this.audioTrack);
     }
 
-    // SWS CONTEXT (FORMAT CONVERSION AND/OR DOWNSCALE)
-    private void recreateSwsContext(final int srcWidth, final int srcHeight, final int srcFormat,
-                                    final int dstWidth, final int dstHeight, final int dstFormat) {
-        if (this.swsContext != null) {
-            swscale.sws_freeContext(this.swsContext);
-            this.swsContext = null;
-        }
-        this.swsColor = null;
-
-        // SWS_AREA AVERAGES THE WHOLE SOURCE BLOCK PER OUTPUT PIXEL, THE RIGHT
-        // QUALITY/COST TRADE FOR STRONG LOD DOWNSCALES; PURE FORMAT CONVERSIONS
-        // KEEP THE CHEAPER FAST BILINEAR.
-        final int flags = dstWidth != srcWidth || dstHeight != srcHeight
-                ? swscale.SWS_AREA : swscale.SWS_FAST_BILINEAR;
-        this.swsContext = swscale.sws_getContext(
-                srcWidth, srcHeight, srcFormat,
-                dstWidth, dstHeight, dstFormat,
-                flags, null, null, (double[]) null
-        );
-
-        final String srcName = FFTool.string(av_get_pix_fmt_name(srcFormat), srcFormat);
-        final String dstName = FFTool.string(av_get_pix_fmt_name(dstFormat), dstFormat);
-
-        if (this.swsContext == null) {
-            LOGGER.error(IT, DataTool.errCode(WaterMedia.ERR_FFPLAYER_SWS_CONTEXT) + "Failed to create SwsContext: {} ({}x{}) -> {} ({}x{})",
-                    srcName, srcWidth, srcHeight, dstName, dstWidth, dstHeight);
-        } else {
-            this.swsInputFormat = srcFormat;
-            this.swsInputWidth = srcWidth;
-            this.swsInputHeight = srcHeight;
-            LOGGER.debug(IT, "SwsContext: {} ({}x{}) -> {} ({}x{})",
-                    srcName, srcWidth, srcHeight, dstName, dstWidth, dstHeight);
-        }
-    }
-
-    // FREES THE CONVERSION AND UPLOAD STATE OF A RUN; THE DECODER FREES ITS OWN
+    // FREES THE CONVERSION AND UPLOAD STATE OF A RUN; THE DECODER AND THE CONVERSION STATE FREE THEIR OWN NATIVES
     private void cleanup() {
-        this.cachedFramesCtx = 0L;
-        this.cachedFramesFormat = AV_PIX_FMT_NONE;
-
-        if (this.swsContext != null) {
-            swscale.sws_freeContext(this.swsContext);
-            this.swsContext = null;
-        }
-        this.swsColor = null;
-
-        if (this.scaledFrame != null) {
-            avutil.av_frame_free(this.scaledFrame);
-            this.scaledFrame = null;
-        }
-        if (this.downloadedFrame != null) {
-            avutil.av_frame_free(this.downloadedFrame);
-            this.downloadedFrame = null;
-        }
+        if (this.scaler != null) this.scaler.close();
+        this.scaler = null;
 
         // FREE THE PLANE POOL ON EVERY TEARDOWN SO A STOPPED-BUT-KEPT PLAYER RETAINS NO FRAME MEMORY (UP TO 4 FRAME SETS); SAFE
         // FOR VULKAN, WHOSE release(buffer) DROPS EACH HOST IMPORT (DRAINING GPU READS) FIRST. release() REPEATS IT IDEMPOTENTLY
@@ -1337,9 +1157,8 @@ public final class FFMediaPlayer extends MediaPlayer {
 
         this.opened = false;
         this.fps = 0f;
-        this.swsInputFormat = AV_PIX_FMT_NONE;
-        this.swsInputWidth = 0;
-        this.swsInputHeight = 0;
+        this.cachedUploadFmt = Integer.MIN_VALUE;
+        this.cachedUploadMapping = null;
     }
 
     // AN UNSTARTED PIPELINE THREAD OF THIS PLAYER'S GROUP, SO A CALLER CAN PUBLISH IT IN ITS FIELD BEFORE IT RUNS
@@ -1350,42 +1169,9 @@ public final class FFMediaPlayer extends MediaPlayer {
     }
 
     // ==========================================================================
-    // UTILITY
-    // ==========================================================================
-    // MAPS THE COLOR TAGS OF A FRAME OR STREAM; WHAT IT LEAVES UNSPECIFIED FALLS BACK TO Colorimetry.guess. GRAY OF ANY DEPTH
-    // (ALPHA INCLUDED) AND THE LEGACY YUVJ LAYOUTS DEFAULT TO FULL RANGE, AS SWSCALE TREATS THEM
-    private static Colorimetry colorimetry(final int avFormat, final int width, final int height, final int space,
-                                           final int range, final int location, final int transfer, final int primaries) {
-        final AVPixFmtDescriptor desc = av_pix_fmt_desc_get(avFormat);
-        final boolean gray = !FFTool.isNull(desc) && desc.nb_components() > 0 && desc.nb_components() <= 2
-                && (desc.flags() & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_PAL | AV_PIX_FMT_FLAG_HWACCEL)) == 0;
-        final Colorimetry guess = Colorimetry.guess(gray ? PixelFormat.GRAY : null, width, height);
-        final Colorimetry.Matrix matrix = switch (space) {
-            case AVCOL_SPC_BT709, AVCOL_SPC_SMPTE240M -> Colorimetry.Matrix.BT709;
-            case AVCOL_SPC_BT470BG, AVCOL_SPC_SMPTE170M, AVCOL_SPC_FCC -> Colorimetry.Matrix.BT601;
-            case AVCOL_SPC_BT2020_NCL, AVCOL_SPC_BT2020_CL -> Colorimetry.Matrix.BT2020;
-            default -> guess.matrix();
-        };
-        final boolean jpeg = avFormat == AV_PIX_FMT_YUVJ420P || avFormat == AV_PIX_FMT_YUVJ422P || avFormat == AV_PIX_FMT_YUVJ444P
-                || avFormat == AV_PIX_FMT_YUVJ411P || avFormat == AV_PIX_FMT_YUVJ440P;
-        final boolean full = range == AVCOL_RANGE_JPEG || range != AVCOL_RANGE_MPEG && (jpeg || guess.full());
-        final boolean tagged = location != AVCHROMA_LOC_UNSPECIFIED;
-        final boolean cositedX = tagged
-                ? location == AVCHROMA_LOC_LEFT || location == AVCHROMA_LOC_TOPLEFT || location == AVCHROMA_LOC_BOTTOMLEFT
-                : guess.cositedX();
-        final boolean cositedY = tagged ? location == AVCHROMA_LOC_TOPLEFT || location == AVCHROMA_LOC_TOP : guess.cositedY();
-        final Colorimetry.Transfer curve = transfer == AVCOL_TRC_SMPTE2084 ? Colorimetry.Transfer.PQ
-                : transfer == AVCOL_TRC_ARIB_STD_B67 ? Colorimetry.Transfer.HLG : Colorimetry.Transfer.SDR;
-        final boolean wide = primaries == AVCOL_PRI_BT2020 || primaries == AVCOL_PRI_UNSPECIFIED && matrix == Colorimetry.Matrix.BT2020;
-        return new Colorimetry(matrix, full, cositedX, cositedY, curve, wide);
-    }
-
-    // ==========================================================================
-    // NESTED TYPES
-    // ==========================================================================
-    // DECODER CALLBACKS, THE PLAYER SIDE OF THE DECODER: THE NETWORK CACHE, THE VULKAN ENGINE'S DEVICE, THE AUDIO ENGINE'S FORMAT AND THE OPEN
-    // AND FAILURE REPORTS. EVERY CALL RUNS ON THE DECODER'S DEMUX THREAD
-    private final class Callbacks implements FFDecoder.Host {
+    // DECODER CALLBACKS, THE PLAYER SIDE OF THE DECODER: THE NETWORK CACHE, THE AUDIO ENGINE'S FORMAT AND THE OPEN AND FAILURE
+    // REPORTS. EVERY CALL RUNS ON THE DECODER'S DEMUX THREAD
+    private final class Callbacks implements DecoderHost {
         @Override
         public Path cached(final URI uri) throws IOException {
             // PLAYLISTS ARE NEVER CACHED BY EXTENSION (THE CACHE ALSO REJECTS THEM BY CONTENT TYPE, BUT ONLY
@@ -1404,14 +1190,7 @@ public final class FFMediaPlayer extends MediaPlayer {
         }
 
         @Override
-        public FFDecoder.Device vulkan(final int codecId) {
-            if (!(FFMediaPlayer.this.gfx instanceof final VKEngine vk)) return null;
-            final AVBufferRef device = vk.hwDevice(codecId);
-            return device == null ? null : new FFDecoder.Device(device, vk.placebo());
-        }
-
-        @Override
-        public FFDecoder.Pcm audio(final SampleType type, final int channels, final int rate) {
+        public Types.Pcm audio(final SampleType type, final int channels, final int rate) {
             final SFXEngine sfx = FFMediaPlayer.this.sfx;
             // CHANNELS: THE EXACT COUNT WHEN SUPPORTED, ELSE THE CLOSEST; AN UNKNOWN LAYOUT (0 CHANNELS) NEGOTIATES AS THE
             // STEREO THE DECODER DEFAULTS IT TO. TYPE: KEPT WHEN SUPPORTED THERE, ELSE S16, ELSE THE ENGINE'S FIRST
@@ -1431,7 +1210,7 @@ public final class FFMediaPlayer extends MediaPlayer {
                 LOGGER.error(IT, DataTool.errCode(WaterMedia.ERR_FFPLAYER_SFX_REJECTED) + "Failed to set the audio format, the SFX engine rejected it: type={}, ch={}, rate={}", out, entry.channels(), rate);
                 return null;
             }
-            return new FFDecoder.Pcm(out, entry.channels());
+            return new Types.Pcm(out, entry.channels());
         }
 
         @Override
@@ -1440,7 +1219,7 @@ public final class FFMediaPlayer extends MediaPlayer {
         }
 
         @Override
-        public void opened(final FFDecoder decoder) {
+        public void opened(final Decoder decoder) {
             final FFMediaPlayer player = FFMediaPlayer.this;
             if (decoder.hls()) {
                 // ASYNC ON PURPOSE: THE PROBE COSTS 1-2 HTTP ROUNDTRIPS AND ONLY REFINES live(), WHICH THE DURATION HEURISTIC
@@ -1478,27 +1257,26 @@ public final class FFMediaPlayer extends MediaPlayer {
                 LOGGER.debug(IT, "Video timing: {}fps, frame duration: {}ms, skip threshold: {}ms",
                         player.clock.fps(), player.clock.frameDurationMs(), player.clock.skipThresholdMs());
 
-                final AVCodecContext ctx = decoder.videoContext();
-                final int w = ctx.width();
-                final int h = ctx.height();
-                player.sourceWidth = w;
-                player.sourceHeight = h;
-                player.resolveQuality(w, h);
+                final Types.VideoInfo info = decoder.videoInfo();
+                if (info != null) {
+                    player.sourceWidth = info.width();
+                    player.sourceHeight = info.height();
+                    player.resolveQuality(info.width(), info.height());
 
-                final FFTool.Pixels initialMapping = FFTool.pixels(ctx.pix_fmt());
-                if (initialMapping != null) {
-                    // PRE-CONFIGURE THE ENGINE WITH THE UPLOAD TARGET (scale/LOD APPLIED) SO
-                    // THE FIRST FRAME DOESN'T PAY AN EXTRA RECONFIGURATION
-                    final int targetW = scaled(w, player.scaleWidth, player.lod.percent());
-                    final int targetH = scaled(h, player.scaleHeight, player.lod.percent());
-                    final Colorimetry color = colorimetry(ctx.pix_fmt(), w, h, ctx.colorspace(), ctx.color_range(),
-                            ctx.chroma_sample_location(), ctx.color_trc(), ctx.color_primaries());
-                    player.uploadRefused = !player.gfx.format(initialMapping.format(), targetW, targetH, initialMapping.bits(), color);
-                    player.lastFormat = initialMapping.format();
-                    player.lastBitsPerComponent = initialMapping.bits();
-                    player.lastFrameWidth = targetW;
-                    player.lastFrameHeight = targetH;
-                    player.lastColor = color;
+                    final Pixels initialMapping = ffmpeg().pixels(info.format());
+                    if (initialMapping != null) {
+                        // PRE-CONFIGURE THE ENGINE WITH THE UPLOAD TARGET (scale/LOD APPLIED) SO
+                        // THE FIRST FRAME DOESN'T PAY AN EXTRA RECONFIGURATION
+                        final int targetW = scaled(info.width(), player.scaleWidth, player.lod.percent());
+                        final int targetH = scaled(info.height(), player.scaleHeight, player.lod.percent());
+                        final Colorimetry color = ffmpeg().colorimetry(info);
+                        player.uploadRefused = !player.gfx.format(initialMapping.format(), targetW, targetH, initialMapping.bits(), color);
+                        player.lastFormat = initialMapping.format();
+                        player.lastBitsPerComponent = initialMapping.bits();
+                        player.lastFrameWidth = targetW;
+                        player.lastFrameHeight = targetH;
+                        player.lastColor = color;
+                    }
                 }
             }
 
@@ -1506,18 +1284,18 @@ public final class FFMediaPlayer extends MediaPlayer {
             // MAY CHANGE THEM); EVERY OTHER ORIGIN KEEPS WHAT AN EARLIER RUN FOUND OR ITS PROVISIONAL ENTRY. RUNS NEVER OVERLAP, AND
             // EACH DEMUX THREAD STARTS AFTER THE PREVIOUS ONE WAS JOINED, SO THESE WRITES NEVER RACE
             if (player.sfx != null) {
-                final List<FFDecoder.AudioStream> found = decoder.audioStreams();
+                final List<Types.AudioStream> found = decoder.audioStreams();
                 final List<AudioTrack> previous = player.audioTracks;
                 final List<AudioTrack> next = new ArrayList<>();
                 for (int origin = AudioTrack.MAIN; origin < player.source.audioTracks().size(); origin++) {
                     final int size = next.size();
-                    for (final FFDecoder.AudioStream stream: found)
+                    for (final Types.AudioStream stream: found)
                         if (stream.track() == origin) next.add(new AudioTrack(origin, stream.stream(), stream.name(), stream.lang()));
                     if (origin == AudioTrack.MAIN || next.size() > size) continue;
                     for (final AudioTrack kept: previous)
                         if (kept.track() == origin) next.add(kept);
                 }
-                final FFDecoder.AudioStream playing = decoder.audioStream();
+                final Types.AudioStream playing = decoder.audioStream();
                 player.audioTracks = List.copyOf(next);
                 player.audioTrack = playing == null ? null : new AudioTrack(playing.track(), playing.stream(), playing.name(), playing.lang());
                 LOGGER.debug(IT, "Audio track {} of {}", player.audioTrack, player.audioTracks);

@@ -14,7 +14,7 @@ import org.watermedia.binaries.WaterMediaBinaries;
 import org.watermedia.bootstrap.AppBootstrap;
 import org.watermedia.bootstrap.app.render.RenderSystem;
 import org.watermedia.tools.DataTool;
-import org.watermedia.tools.FFTool;
+import org.watermedia.ffmpeg.FFTool;
 import org.watermedia.tools.IOTool;
 
 import java.io.InputStream;

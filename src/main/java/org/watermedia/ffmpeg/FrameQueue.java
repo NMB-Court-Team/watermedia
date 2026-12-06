@@ -1,9 +1,17 @@
-package org.watermedia.api.codecs.decoders;
+package org.watermedia.ffmpeg;
 
 import org.bytedeco.ffmpeg.avutil.AVFrame;
 import org.bytedeco.ffmpeg.global.avutil;
+import org.lwjgl.system.MemoryUtil;
 import org.watermedia.WaterMedia;
+import org.watermedia.api.player.Colorimetry;
+import org.watermedia.api.util.SampleType;
+import org.watermedia.internal.ffmpeg.Frame;
+import org.watermedia.internal.ffmpeg.FrameSource;
+import org.watermedia.internal.ffmpeg.Pixels;
 import org.watermedia.tools.DataTool;
+
+import java.nio.ByteBuffer;
 
 /**
  * Thread-safe ring buffer of decoded AVFrames, following the ffplay pattern of pre-allocated slots with explicit
@@ -15,7 +23,7 @@ import org.watermedia.tools.DataTool;
  * releases the structs at final cleanup. Video uses 3 slots (about 24 MB of 1080p BGRA, absorbing decode jitter),
  * audio 9 (about 144 KB of 48 kHz stereo S16, keeping latency low).
  */
-public final class FrameQueue {
+public final class FrameQueue implements FrameSource {
     private final Slot[] queue;
     private final int capacity;
     private int readIndex;
@@ -75,6 +83,7 @@ public final class FrameQueue {
     // READER SIDE (RENDER OR CALLER THREAD)
     // ==========================================================================
     /** Returns the oldest frame without consuming it, or null at once when the queue is empty or aborted. */
+    @Override
     public Slot peek() {
         synchronized (this.lock) {
             if (this.size <= 0 || this.aborted) return null;
@@ -83,6 +92,7 @@ public final class FrameQueue {
     }
 
     /** Returns the frame after the current one (for the inter-frame duration), or null when fewer than two are queued or the queue is aborted. */
+    @Override
     public Slot peekNext() {
         synchronized (this.lock) {
             if (this.size < 2 || this.aborted) return null;
@@ -91,6 +101,7 @@ public final class FrameQueue {
     }
 
     /** Consumes the current frame, returning its pixel buffers to the FFmpeg pool with {@code av_frame_unref}; the slot is invalid afterwards. */
+    @Override
     public void next() {
         synchronized (this.lock) {
             avutil.av_frame_unref(this.queue[this.readIndex].frame);
@@ -104,11 +115,13 @@ public final class FrameQueue {
     // CONTROL
     // ==========================================================================
     /** Frames available for reading. */
+    @Override
     public int remaining() {
         synchronized (this.lock) { return this.size; }
     }
 
     /** Returns true if the queue is empty. */
+    @Override
     public boolean empty() {
         synchronized (this.lock) { return this.size == 0; }
     }
@@ -154,8 +167,11 @@ public final class FrameQueue {
     // ==========================================================================
     // NESTED TYPES
     // ==========================================================================
-    /** Wrapper for a slot with its AVFrame and presentation metadata. */
-    public static final class Slot {
+    /**
+     * Wrapper for a slot with its AVFrame and presentation metadata, handed to the rest of WaterMedia as a
+     * {@link Frame}: native structs, strides and pointers never leave this package.
+     */
+    public static final class Slot implements Frame {
         /** Pre-allocated AVFrame. Pixel data is filled via {@code av_frame_move_ref}. */
         public final AVFrame frame;
 
@@ -173,6 +189,10 @@ public final class FrameQueue {
         public int height;
         public int format;
 
+        // COLORIMETRY IS REMAPPED ONLY WHEN THE FORMAT OR ONE OF ITS TAGS CHANGES
+        private long colorTags = -1L;
+        private Colorimetry color;
+
         Slot() {
             this.frame = avutil.av_frame_alloc();
             if (this.frame == null) throw new OutOfMemoryError(DataTool.errCode(WaterMedia.ERR_FRAMEQUEUE_FRAME_ALLOC) + "Failed to allocate the frame slot due to av_frame_alloc failure");
@@ -181,5 +201,78 @@ public final class FrameQueue {
         void destroy() {
             avutil.av_frame_free(this.frame);
         }
+
+        // ======================================================================
+        // FRAME
+        // ======================================================================
+        @Override public int width() { return this.width; }
+        @Override public int height() { return this.height; }
+        @Override public int format() { return this.format; }
+
+        @Override
+        public int planes() {
+            final Pixels pixels = FFTool.pixels(this.format);
+            return pixels == null ? 1 : pixels.format().planes();
+        }
+
+        @Override
+        public ByteBuffer plane(final int plane) {
+            final int stride = this.lineSize(plane);
+            return MemoryUtil.memByteBuffer(this.frame.data(plane).address(), stride * this.height);
+        }
+
+        @Override
+        public int lineSize(final int plane) {
+            return this.frame.linesize(plane);
+        }
+
+        @Override public long ptsMs() { return this.ptsMs; }
+        @Override public long durationMs() { return this.durationMs; }
+        @Override public int generation() { return this.generation; }
+        @Override public boolean hardware() { return this.format == FFmpeg.VULKAN; }
+        @Override public int swFormat() { return this.format; }
+
+        @Override
+        public int sampleBytes() {
+            final int channels = this.channels();
+            if (channels <= 0) return 0;
+            final SampleType type = FFTool.sampleType(this.frame.format());
+            return this.frame.nb_samples() * channels * (type == null ? 0 : type.bytes());
+        }
+
+        @Override
+        public int channels() {
+            if (this.format == FFmpeg.VULKAN || this.frame.data(0) == null || this.frame.nb_samples() <= 0) return 0;
+            return this.frame.ch_layout().nb_channels();
+        }
+
+        @Override
+        public ByteBuffer samples() {
+            final int bytes = this.sampleBytes();
+            return bytes <= 0 || this.frame.data(0) == null ? null : MemoryUtil.memByteBuffer(this.frame.data(0).address(), bytes);
+        }
+
+        @Override public int colorspace() { return this.frame.colorspace(); }
+        @Override public int colorRange() { return this.frame.color_range(); }
+        @Override public int chromaLocation() { return this.frame.chroma_location(); }
+        @Override public int colorTrc() { return this.frame.color_trc(); }
+        @Override public int colorPrimaries() { return this.frame.color_primaries(); }
+
+        @Override
+        public Colorimetry colorimetry() {
+            final long tags = (long) this.format << 32 | (long) (this.frame.colorspace() & 0xFF) << 24
+                    | (long) (this.frame.color_range() & 0xF) << 20 | (long) (this.frame.chroma_location() & 0xF) << 16
+                    | (long) (this.frame.color_trc() & 0xFF) << 8 | (this.frame.color_primaries() & 0xFF);
+            if (tags != this.colorTags || this.color == null) {
+                this.colorTags = tags;
+                this.color = Frames.colorimetry(this.format, this.width, this.height, this.frame.colorspace(),
+                        this.frame.color_range(), this.frame.chroma_location(), this.frame.color_trc(),
+                        this.frame.color_primaries());
+            }
+            return this.color;
+        }
+
+        @Override
+        public long handle() { return this.frame.address(); }
     }
 }

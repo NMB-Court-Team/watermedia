@@ -1,0 +1,7 @@
+gradle.projectsEvaluated {
+    rootProject.tasks.register('printTestCp') {
+        doLast {
+            new File(rootProject.projectDir, 'build/test-classpath.txt').text = rootProject.sourceSets.test.runtimeClasspath.asPath
+        }
+    }
+}

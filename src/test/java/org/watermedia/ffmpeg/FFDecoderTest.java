@@ -1,5 +1,14 @@
-package org.watermedia.api.codecs.decoders;
+package org.watermedia.ffmpeg;
 
+import org.watermedia.internal.ffmpeg.Types;
+import org.watermedia.ffmpeg.FrameQueue;
+import org.watermedia.ffmpeg.FFTool;
+import org.watermedia.ffmpeg.FFDecoder;
+import org.watermedia.internal.ffmpeg.Decoder;
+import org.watermedia.internal.ffmpeg.DecoderHost;
+import org.watermedia.internal.ffmpeg.Types.AudioChoice;
+import org.watermedia.internal.ffmpeg.Types.AudioStream;
+import org.watermedia.internal.ffmpeg.Types.Pcm;
 import org.bytedeco.ffmpeg.avcodec.AVPacket;
 import org.bytedeco.ffmpeg.avformat.AVFormatContext;
 import org.bytedeco.ffmpeg.avutil.AVDictionary;
@@ -16,8 +25,6 @@ import org.junit.jupiter.api.io.TempDir;
 import org.watermedia.WaterMediaConfig;
 import org.watermedia.api.codecs.AudioCodec;
 import org.watermedia.api.codecs.Container;
-import org.watermedia.api.codecs.decoders.FFDecoder.AudioChoice;
-import org.watermedia.api.codecs.decoders.FFDecoder.AudioStream;
 import org.watermedia.api.util.HttpHeaders;
 import org.watermedia.api.util.SampleType;
 import org.watermedia.api.util.Track;
@@ -161,7 +168,7 @@ public class FFDecoderTest {
         }
         origin.serve("/media.m3u8", "application/vnd.apple.mpegurl", playlist.append("#EXT-X-ENDLIST\n").toString().getBytes(StandardCharsets.UTF_8));
 
-        final Recorder host = new Recorder(new FFDecoder.Pcm(SampleType.S16, 1));
+        final Recorder host = new Recorder(new Pcm(SampleType.S16, 1));
         final FFDecoder decoder = new FFDecoder("FFThread-Idle", origin.uri("/media.m3u8"), new HttpHeaders(), false,
                 new AudioChoice(List.of(), AudioChoice.AUTO, -1, null), host);
         try {
@@ -217,7 +224,7 @@ public class FFDecoderTest {
     // OPENS AN AUDIO-ONLY DECODER OF choice ON A MONO S16 ENGINE, WHICH TAKES THE FIXTURES' PCM AS IT IS, AND RETURNS IT ONCE
     // THE FIRST FRAME DECODED; THE CALLER CLOSES IT, A FAILED OPEN CLOSES IT HERE
     private static FFDecoder decode(final URI uri, final AudioChoice choice) throws Exception {
-        final Recorder host = new Recorder(new FFDecoder.Pcm(SampleType.S16, 1));
+        final Recorder host = new Recorder(new Pcm(SampleType.S16, 1));
         final FFDecoder decoder = new FFDecoder("FFThread-Audio", uri, new HttpHeaders(), false, choice, host);
         try {
             decoder.start();
@@ -240,7 +247,7 @@ public class FFDecoderTest {
     private static FFDecoder beside(final Path directory, final int seconds, final Track track) throws Exception {
         final Path video = directory.resolve("video.webm");
         Files.write(video, Fixtures.webm(64, 40, seconds * FPS, FPS));
-        final Recorder host = new Recorder(new FFDecoder.Pcm(SampleType.S16, 1));
+        final Recorder host = new Recorder(new Pcm(SampleType.S16, 1));
         final FFDecoder decoder = new FFDecoder("FFThread-Beside", video.toUri(), new HttpHeaders(), true,
                 new AudioChoice(List.of(track), AudioChoice.AUTO, -1, null), host);
         try {
@@ -652,7 +659,7 @@ public class FFDecoderTest {
                 }
                 LocalHttp.respondRange(exchange, path.endsWith(".m3u8") ? "application/vnd.apple.mpegurl" : "video/x-matroska", bodies.get(path));
             }, workers)) {
-                final Recorder host = new Recorder(new FFDecoder.Pcm(SampleType.S16, 1));
+                final Recorder host = new Recorder(new Pcm(SampleType.S16, 1));
                 final FFDecoder decoder = new FFDecoder("FFThread-Retry", origin.uri("/media.m3u8"), new HttpHeaders(), false,
                         new AudioChoice(List.of(), AudioChoice.AUTO, -1, null), host);
                 try {
@@ -770,7 +777,7 @@ public class FFDecoderTest {
         @DisplayName("An input reopened after a failed seek keeps the stream that played instead of the first one")
         void reopenKeepsThePlayingStream(@TempDir final Path directory) throws Exception {
             final FFDecoder decoder = new FFDecoder("FFThread-Reopen", dubbed(directory), new HttpHeaders(), false,
-                    new AudioChoice(List.of(), AudioChoice.AUTO, -1, "fr"), new Recorder(new FFDecoder.Pcm(SampleType.S16, 1)));
+                    new AudioChoice(List.of(), AudioChoice.AUTO, -1, "fr"), new Recorder(new Pcm(SampleType.S16, 1)));
             try {
                 // NEVER STARTED: THE OPEN AND THE REOPEN RUN ON THIS THREAD, SO NO DEMUX OR DECODE THREAD TOUCHES THE CONTEXTS
                 final Method init = FFDecoder.class.getDeclaredMethod("init");
@@ -905,7 +912,7 @@ public class FFDecoderTest {
             Fixtures.clip(track, Container.WEBM, null, AudioCodec.OPUS, 0, 0, FPS, SEEK_SECONDS);
 
             // THE SEEK COMES BEFORE THE START, SO NOTHING PAST THE HEADERS IS READ: THE CUES ARE ALL THE TRACK'S INDEX KNOWS BY THEN
-            final Recorder host = new Recorder(new FFDecoder.Pcm(SampleType.S16, 2));
+            final Recorder host = new Recorder(new Pcm(SampleType.S16, 2));
             final FFDecoder decoder = new FFDecoder("FFThread-Seek", main.toUri(), new HttpHeaders(), false,
                     new AudioChoice(List.of(new Track("Deutsch", "de", track.toUri())), AudioChoice.AUTO, -1, null), host);
             try {
@@ -953,7 +960,7 @@ public class FFDecoderTest {
                 }
                 LocalHttp.respondRange(exchange, path.endsWith(".m3u8") ? "application/vnd.apple.mpegurl" : "video/mp2t", bodies.get(path));
             }, workers)) {
-                final Recorder host = new Recorder(new FFDecoder.Pcm(SampleType.S16, 1));
+                final Recorder host = new Recorder(new Pcm(SampleType.S16, 1));
                 final FFDecoder decoder = new FFDecoder("FFThread-Runway", origin.uri("/media.m3u8"), new HttpHeaders(), true,
                         new AudioChoice(List.of(new Track("Deutsch", "de", track.toUri())), AudioChoice.AUTO, -1, null), host);
                 try {
@@ -997,7 +1004,7 @@ public class FFDecoderTest {
             for (int i = 0; i < RATE_HZ * SECONDS; i++) pcm.putShort((short) 0).putShort((short) 0).putShort(GERMAN).putShort((short) 0);
             final Path file = directory.resolve("center.wav");
             Fixtures.wav(file, RATE_HZ, 4, AV_CH_LAYOUT_4POINT0, pcm.array());
-            final Recorder host = new Recorder(new FFDecoder.Pcm(SampleType.S16, 4));
+            final Recorder host = new Recorder(new Pcm(SampleType.S16, 4));
             final FFDecoder decoder = new FFDecoder("FFThread-Quad", file.toUri(), new HttpHeaders(), false,
                     new AudioChoice(List.of(), AudioChoice.AUTO, -1, null), host);
             try {
@@ -1068,18 +1075,17 @@ public class FFDecoderTest {
     }
 
     // RECORDS THE OPEN OR ITS FAILURE AND TAKES THE AUDIO AS pcm (null DROPS IT); NOTHING IS CACHED, SO EVERY INPUT OPENS WHERE IT LIVES
-    private static final class Recorder implements FFDecoder.Host {
+    private static final class Recorder implements DecoderHost {
         private final CountDownLatch opened = new CountDownLatch(1);
-        private final FFDecoder.Pcm pcm;
+        private final Pcm pcm;
         private volatile Throwable failure;
 
-        private Recorder(final FFDecoder.Pcm pcm) { this.pcm = pcm; }
+        private Recorder(final Pcm pcm) { this.pcm = pcm; }
 
         @Override public Path cached(final URI uri) { return null; }
-        @Override public FFDecoder.Device vulkan(final int codecId) { return null; }
-        @Override public FFDecoder.Pcm audio(final SampleType type, final int channels, final int rate) { return this.pcm; }
+                @Override public Pcm audio(final SampleType type, final int channels, final int rate) { return this.pcm; }
         @Override public void duration(final long ms) {}
-        @Override public void opened(final FFDecoder decoder) { this.opened.countDown(); }
+        @Override public void opened(final Decoder decoder) { this.opened.countDown(); }
 
         @Override
         public void failed(final Throwable cause) {

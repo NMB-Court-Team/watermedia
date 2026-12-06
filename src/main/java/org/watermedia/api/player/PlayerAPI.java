@@ -204,6 +204,11 @@ public final class PlayerAPI extends WaterMedia.Module {
         return new HeadlessGFXEngine(preload);
     }
 
+    /** Creates a headless audio engine that records the PCM a player pushes instead of playing it, for tests and headless processing. */
+    public static HeadlessSFXEngine headlessSfxEngine() {
+        return new HeadlessSFXEngine();
+    }
+
     /** Creates an OpenAL audio engine with the default buffer pool ({@value ALEngine#DEFAULT_BUFFER_COUNT} buffers). */
     public static ALEngine alEngine() {
         return new ALEngine(ALEngine.DEFAULT_BUFFER_COUNT);

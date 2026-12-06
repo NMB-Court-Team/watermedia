@@ -1,13 +1,42 @@
-# 📦 UPDATE 3.0.4
+# 📦 UPDATE 3.0.5
 - 🐛 Fixed the black screen when another mod ships its own FFmpeg, such as Flashback 0.43.6
   - The other mod's `org.bytedeco` classes used to answer for WaterMedia, so the natives failed to start with `(wm_err:4593)`
-  - WaterMedia now carries its FFmpeg 9.0.2 as a resource of its own jar and loads it in a private class loader, so both FFmpeg builds work side by side
+  - WaterMedia now carries its FFmpeg 9.0.3 as a resource of its own jar and loads it in a private class loader, so both FFmpeg builds work side by side
   - The other mod keeps recording and exporting with its own FFmpeg, untouched
 - 🐛 Fixed the game refusing to start when the class path holds another mod's `org.bytedeco` before WaterMedia
 - 🛠️ Vulkan decoding moved to the shared software path: frames of every accelerator come down to RAM and upload through the engine's planes, so the Vulkan engine no longer imports FFmpeg surfaces
 - ⚙️ NEW: `PlayerAPI.headlessSfxEngine()` and `HeadlessSFXEngine` record the PCM a player pushes, for headless checks
 - 🛠️ `Colorimetry` is public, so engines and extensions can read the color tags of a frame
 - 🛠️ The FFmpeg bindings and JavaCPP's own native now ship inside `watermedia.jar`; the Binaries mod keeps providing the FFmpeg natives and needs no update
+
+# 📦 UPDATE 3.0.4 (The FFMPEG update)
+- ⚙️ API: Changed `ImageReader.next()` frames to be read-only, animations rewrite only the rows that change (experimental, like the rest of `CodecsAPI`)
+- ⚙️ API: Added `ImageReader.copyTo`, which brings an older copy of a frame up to date writing only what changed (experimental)
+- ⚙️ API: Changed `ImageMetadata` texts to drop control characters, line separators and text direction marks
+- ⚙️ API: Changed `AlphaDecoder` and `VP8LosslessDecoder` into reusable instances (experimental)
+- ✨ Improved GIF, PNG and WebP decoding, faster and lighter on memory
+  - GIF animations decode x3 faster on average, up to x5
+  - WebP pictures decode up to x1.6 faster, and WebP animations use x5 less memory
+  - PNG pictures decode up to x1.4 faster, and animated PNGs use up to x6 less memory
+  - Animations decode their next frames on spare CPU cores, about x1.7 faster for GIF and x2.6 for animated PNG and WebP
+  - Big animations copy up to x4 less per frame while they play
+- 🛠️ Now requires _WATERMeDIA: Binaries_ 3.0.4 or newer
+- 🛠️ Changed videos watched in sync to catch up with what is already loaded when they fall a little behind, without loading again
+- 🛠️ Changed the audio track of YouTube videos to load on its own, so the `trackPacketReads` setting no longer does anything
+- 🛠️ Changed FFmpeg messages to go to the WaterMedia log instead of the game console
+- 🛠️ Changed YouTube videos to spend less time connecting while they load, reusing the connections to their servers
+- 🛠️ Changed animated PNG and WebP frames of 10 ms or less to play at 100 ms, like GIF and every browser
+- 🛠️ Changed WebP animations full of huge solid frames to stop with a message asking to lower their resolution
+- 🐛 Fixed videos watched in sync getting stuck between playing and buffering after a skip
+- 🐛 Fixed YouTube audio starting seconds before the seek time
+- 🐛 Fixed frame freezing for moments after a skip while the sound keeps going
+- 🐛 Fixed the sound playing on over a frozen picture on slow video loads (now stays on buffering)
+- 🐛 Fixed HLS streams (Twitch and Kick live streams) stopping to buffer every few seconds (FFMPEG regression)
+- 🐛 Fixed a reused connection being able to send the login details of a link to another server
+- 🐛 Fixed GIF, PNG and WebP files made to freeze the game or fill its memory
+- 🐛 Fixed lossy WebP pictures showing slightly wrong colors along some block edges
+- 🐛 Fixed a GIF frame cut short painting its missing part black, now it keeps what was there like browsers do
+- 🐛 Fixed some WebP pictures failing to open by a tiny EXIF block, and some big lossless ones being refused
 
 # 📦 UPDATE 3.0.3
 - ⚙️ NEW: `Container.MP3` and `Container.M4A` write audio-only files (experimental, like the rest of `CodecsAPI`)

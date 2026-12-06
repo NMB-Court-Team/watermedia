@@ -56,9 +56,7 @@ public class FFTranscoderTest {
     private static final Video COPY_VIDEO = new Video(null, 0, 0, Effort.FAST, false);
     private static final Audio COPY_AUDIO = new Audio(null, 0);
 
-    // ==========================================================================
     // UTILITY
-    // ==========================================================================
     private static Job job(final Path input, final Path track, final Container container, final Path file, final Video video, final Audio audio) {
         return new Job(input.toAbsolutePath().toUri(), track == null ? null : track.toAbsolutePath().toUri(), new HttpHeaders(), container, file, video, audio, null, null);
     }
@@ -70,9 +68,7 @@ public class FFTranscoderTest {
         return MediaProbe.read(job.file());
     }
 
-    // ==========================================================================
     // NESTED TYPES
-    // ==========================================================================
     @Nested
     @DisplayName("Arguments")
     class Arguments {

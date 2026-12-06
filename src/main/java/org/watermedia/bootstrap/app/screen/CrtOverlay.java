@@ -7,11 +7,9 @@ import org.watermedia.bootstrap.app.ui.AppTheme;
 
 import java.util.function.Consumer;
 
-/**
- * Paints the CRT effect: scanlines every 3px and a neon band travelling down the box. It draws only while
- * {@link AppContext#crt} is on, which the {@code C} shortcut and the Settings row toggle; the band is a live painter,
- * so it moves every frame while the rest of the tree stays cached.
- */
+// PAINTS THE CRT EFFECT: SCANLINES EVERY 3px AND A NEON BAND TRAVELING DOWN THE BOX, ONLY WHILE AppContext.crt IS ON
+// (THE C SHORTCUT AND THE SETTINGS ROW TOGGLE IT). THE BAND IS A LIVE PAINTER, SO IT MOVES EVERY FRAME WHILE THE REST
+// OF THE TREE STAYS CACHED
 final class CrtOverlay extends Element<CrtOverlay> {
     private static final float NEON_R = AppTheme.NEON.getRed() / 255f;
     private static final float NEON_G = AppTheme.NEON.getGreen() / 255f;
@@ -25,9 +23,7 @@ final class CrtOverlay extends Element<CrtOverlay> {
         this.enabled = false; // DISABLED SO HOVER AND CLICKS REACH THE ELEMENTS UNDER THE OVERLAY
     }
 
-    // ==========================================================================
     // INTERNAL API
-    // ==========================================================================
 
     @Override
     protected void onDraw(final Canvas canvas) {
@@ -44,9 +40,7 @@ final class CrtOverlay extends Element<CrtOverlay> {
         canvas.popClip();
     }
 
-    // ==========================================================================
     // HELPERS
-    // ==========================================================================
 
     // THE BAND MOVES 1 px PER STEP FROM FULLY ABOVE THE BOX TO FULLY BELOW IT, SO ONE BAND NEVER NEEDS A WRAP COPY;
     // THE MAIN LOOP WAKES ONCE PER STEP TO COMPOSITE IT

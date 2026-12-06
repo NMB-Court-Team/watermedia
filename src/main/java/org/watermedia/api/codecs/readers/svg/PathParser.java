@@ -4,10 +4,8 @@ import org.watermedia.WaterMedia;
 import org.watermedia.api.codecs.CodecException;
 import org.watermedia.tools.DataTool;
 
-/**
- * Parses the full SVG {@code d} grammar ({@code M L H V C S Q T A Z}, absolute and relative, implicit lineto,
- * smooth reflection, arcs as cubics) into a {@link Path}, tolerating compact numbers such as {@code "10-20"}.
- */
+// PARSES THE FULL SVG d GRAMMAR (M L H V C S Q T A Z, ABSOLUTE AND RELATIVE, IMPLICIT LINETO, SMOOTH REFLECTION, ARCS
+// AS CUBICS) INTO A Path, TOLERATING COMPACT NUMBERS SUCH AS "10-20"
 final class PathParser {
     private final String d;
     private final int len;
@@ -22,17 +20,13 @@ final class PathParser {
         this.len = d.length();
     }
 
-    // ==========================================================================
     // INTERNAL API
-    // ==========================================================================
     static void parse(final String d, final Path path) throws CodecException {
         if (d == null || d.isBlank()) return;
         new PathParser(d).run(path);
     }
 
-    // ==========================================================================
     // HELPERS
-    // ==========================================================================
     private void run(final Path path) throws CodecException {
         char cmd = 0;
         while (true) {
@@ -266,9 +260,7 @@ final class PathParser {
         return v;
     }
 
-    // ==========================================================================
     // UTILITY
-    // ==========================================================================
     private static double angle(final double ux, final double uy, final double vx, final double vy) {
         final double dot = ux * vx + uy * vy;
         final double lenU = Math.sqrt(ux * ux + uy * uy), lenV = Math.sqrt(vx * vx + vy * vy);

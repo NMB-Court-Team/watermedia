@@ -57,9 +57,7 @@ public final class ImageMetadata {
         for (final Map.Entry<String, Object> entry: source.values.entrySet()) this.values.put(entry.getKey(), freeze(entry.getValue()));
     }
 
-    // ==========================================================================
     // PUBLIC API
-    // ==========================================================================
     /** Returns a read-only snapshot of this metadata; later changes to this instance never reach it. */
     public ImageMetadata frozen() {
         return new ImageMetadata(this);
@@ -201,16 +199,12 @@ public final class ImageMetadata {
         return this;
     }
 
-    // ==========================================================================
     // HELPERS
-    // ==========================================================================
     private void checkMutable() {
         if (this.readOnly) throw new UnsupportedOperationException(DataTool.errCode(WaterMedia.ERR_IMAGEMETADATA_READ_ONLY) + "Failed to modify the ImageMetadata, it is read-only");
     }
 
-    // ==========================================================================
     // UTILITY
-    // ==========================================================================
     // READERS PUBLISH LIVE VIEWS OVER THEIR OWN MAPS AND LISTS; A SNAPSHOT COPIES THEM SO NEITHER SIDE CAN CHANGE THE OTHER
     private static Object freeze(final Object value) {
         if (value instanceof final Map<?, ?> map) {
@@ -221,9 +215,19 @@ public final class ImageMetadata {
         return value instanceof final List<?> list ? List.copyOf(list) : value;
     }
 
+    // TRIMS A FILE STRING AND DROPS CONTROL CHARACTERS (TABS AND LINE FEEDS STAY), LINE AND PARAGRAPH SEPARATORS AND EVERY
+    // BIDI CONTROL, SO A CRAFTED TITLE CANNOT CARRY TERMINAL ESCAPES, FORGE LOG LINES OR REORDER THE TEXT AROUND IT
     private static String clean(final String value) {
         if (value == null) return null;
-        final String clean = value.trim();
+        StringBuilder kept = null;
+        for (int i = 0; i < value.length(); i++) {
+            final char c = value.charAt(i);
+            final boolean drop = (c < 0x20 && c != '\t' && c != '\n') || (c >= 0x7F && c <= 0x9F)
+                    || c == 0x061C || c == 0x200E || c == 0x200F || (c >= 0x2028 && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069);
+            if (drop && kept == null) kept = new StringBuilder(value.length()).append(value, 0, i);
+            else if (!drop && kept != null) kept.append(c);
+        }
+        final String clean = (kept != null ? kept.toString() : value).trim();
         return clean.isEmpty() ? null : clean;
     }
 }

@@ -1,6 +1,6 @@
 # Isolated FFmpeg bindings
 
-WaterMedia 3.0.3 loads its own FFmpeg 9.0.2 next to another mod that ships the same
+WaterMedia loads its own FFmpeg 9.0.3 next to another mod that ships the same
 `org.bytedeco.*` packages (the reported conflict is Flashback 0.43.6, which bundles an
 unrelocated FFmpeg 8.1.2). Before this change a Fabric instance resolved
 `org.bytedeco.ffmpeg.global.avformat` to whichever mod jar came first, so `FFTool.startTLS`
@@ -20,7 +20,7 @@ taking every video down with it.
 ## The shape of the fix
 
 1. **The bindings ride as plain resources, not classes.** `watermedia.jar` carries
-   `META-INF/watermedia/bytedeco/{ffmpeg-9.0.2-1.5.14.jar, javacpp-1.5.14.jar, manifest.properties}`
+   `META-INF/watermedia/bytedeco/{ffmpeg-9.0.3-1.5.14.jar, javacpp-1.5.14.jar, manifest.properties}`
    and `META-INF/watermedia/javacpp/javacpp-1.5.14-<platform>.jar` plus its manifest. They are
    deliberately **not** merged with `include`, and **not** nested under `META-INF/jars/`, so no
    loader puts them on the shared class path.
@@ -82,7 +82,7 @@ taking every video down with it.
   upload through the existing plane path. `MediaPlayer.hwAccel()` still reports the accelerator
   the decoder uses; `CodecsAPI.vulkanDecode()` turns into a build-capability probe only and the
   Vulkan engine's own shaders still convert YUV on the GPU.
-* **Two FFmpeg stacks coexist.** WaterMedia's 9.0.2 lives in its loader, the other mod's 8.1.2
+* **Two FFmpeg stacks coexist.** WaterMedia's 9.0.3 lives in its loader, the other mod's 8.1.2
   stays on the shared class path and keeps working — the harness exports media with both in one
   JVM.
 * **Error codes.** The moved classes keep the `wm_err` discipline: their codes sit in the codecs
@@ -106,16 +106,16 @@ prints `HARNESS_OK` and the acceptance report.
 In a game instance the equivalent check is the log:
 
 ```
-FFmpeg bindings isolated in their own class loader: […\bytedeco\9.0.2-1.5.14\…]
-• avformat:   63.1.102
-FFMPEG started, running version 9.0.2
+FFmpeg bindings isolated in their own class loader: […\bytedeco\9.0.3-1.5.14\…]
+• avformat:   63.1.103
+FFMPEG started, running version 9.0.3
 ```
 
 and a bilibili/HLS URL playing with picture and sound while the other mod keeps recording.
 
 ## Acceptance record
 
-Both runs below use `build/libs/watermedia-3.0.4.jar` with a jar that provides the unrelocated
+Both runs below use `build/libs/watermedia-3.0.5.jar` with a jar that provides the unrelocated
 FFmpeg 8.1.2 classes and natives first on the class path (`FOREIGN=1`), or no FFmpeg at all
 (`FOREIGN=0`).
 
@@ -124,29 +124,29 @@ FFmpeg 8.1.2 classes and natives first on the class path (`FOREIGN=1`), or no FF
 ```
 classpath: 31 entries; foreign jar first: True
 [main/DEBUG] [watermedia]: FFmpeg bindings isolated in their own class loader:
-    […\tmp\bytedeco\9.0.2-1.5.14\javacpp-1.5.14.jar, …\tmp\bytedeco\9.0.2-1.5.14\ffmpeg-9.0.2-1.5.14.jar]
-[main/INFO]  [watermedia]: • avformat:   63.1.102
-[main/INFO]  [watermedia]: • avcodec:    63.1.102
+    […\tmp\bytedeco\9.0.3-1.5.14\javacpp-1.5.14.jar, …\tmp\bytedeco\9.0.3-1.5.14\ffmpeg-9.0.3-1.5.14.jar]
+[main/INFO]  [watermedia]: • avformat:   63.1.103
+[main/INFO]  [watermedia]: • avcodec:    63.1.103
 [main/INFO]  [watermedia]: • avutil:     61.1.102
-[main/INFO]  [watermedia]: FFMPEG started, running version 9.0.2 under LGPL version 3 or later
+[main/INFO]  [watermedia]: FFMPEG started, running version 9.0.3 under LGPL version 3 or later
 
 === CONFLICT HARNESS REPORT ===
 1. classpath FFmpeg (foreign jar): 62.12.102 (8.1.2)
 2. WaterMedia loaded: true, isolated FFmpeg: true, FFmpeg loaded: true, failure: no
-   local file: status=PLAYING, time=99ms, duration=45221ms, fps=60.0, hwAccel=true,
-               frames=5, audioBytes=229376, audioFormat=FLT/2ch/48000Hz, format=NV12 1920x1080
+   local file: status=PLAYING, time=22ms, duration=45221ms, fps=60.0, hwAccel=true,
+               frames=5, audioBytes=221184, audioFormat=FLT/2ch/48000Hz, format=NV12 1920x1080
 3. local playback: video frames and audio PCM reached the engines
 4. foreign export: 8.1.2 remuxed 4833 packets from fixture.mp4 into export-812.mp4 (9486517 bytes)
    the export reads back: 9468973 bytes
-   remote source: status=PLAYING, time=121ms, duration=5758ms, fps=30.0, hwAccel=true,
+   remote source: status=PLAYING, time=137ms, duration=5758ms, fps=30.0, hwAccel=true,
                   frames=5, audioBytes=221184, audioFormat=FLT/2ch/44100Hz, format=NV12 1920x1080
 5. remote playback (https://download.samplelib.com/mp4/sample-5s.mp4): video frames and audio PCM reached the engines
 
 HARNESS_OK
 ```
 
-* **acceptance 1** — the class path held 8.1.2 first, WaterMedia still reported `avformat: 63.1.102`
-  and `FFMPEG started, running version 9.0.2`, and both a local file and an HTTPS source produced
+* **acceptance 1** — the class path held 8.1.2 first, WaterMedia still reported `avformat: 63.1.103`
+  and `FFMPEG started, running version 9.0.3`, and both a local file and an HTTPS source produced
   picture (`frames`, `NV12 1920x1080`) and sound (`audioBytes`, `FLT/2ch`).
 * **acceptance 2** — the foreign 8.1.2 kept working in the same JVM: it remuxed the fixture and read
   its own export back.
@@ -161,14 +161,14 @@ HARNESS_OK
 ```
 classpath: 30 entries; foreign jar first: False
 [main/DEBUG] [watermedia]: FFmpeg bindings isolated in their own class loader: […]
-[main/INFO]  [watermedia]: • avformat:   63.1.102
-[main/INFO]  [watermedia]: FFMPEG started, running version 9.0.2 under LGPL version 3 or later
+[main/INFO]  [watermedia]: • avformat:   63.1.103
+[main/INFO]  [watermedia]: FFMPEG started, running version 9.0.3 under LGPL version 3 or later
 
 === CONFLICT HARNESS REPORT ===
 1. classpath FFmpeg: none, WaterMedia runs alone
 2. WaterMedia loaded: true, isolated FFmpeg: true, FFmpeg loaded: true, failure: no
-   local file: status=PLAYING, time=99ms, duration=45221ms, fps=60.0, hwAccel=true,
-               frames=5, audioBytes=229376, audioFormat=FLT/2ch/48000Hz, format=NV12 1920x1080
+   local file: status=PLAYING, time=22ms, duration=45221ms, fps=60.0, hwAccel=true,
+               frames=5, audioBytes=221184, audioFormat=FLT/2ch/48000Hz, format=NV12 1920x1080
 3. local playback: video frames and audio PCM reached the engines
 4. foreign export: skipped, no foreign FFmpeg on the class path
 5. remote playback: skipped, no URL was given
@@ -176,7 +176,7 @@ classpath: 30 entries; foreign jar first: False
 HARNESS_OK
 ```
 
-The project's own suite (`./gradlew :test`, 1 361 tests) passes on the same build, including the
+The project's own suite (`./gradlew :test`) passes on the same build, including the
 FFmpeg decode/encode/transcode suites, the TLS probe (which asserts the patched transport options
 reach `av_opt_find`), the network suites and the Vulkan render tests.
 

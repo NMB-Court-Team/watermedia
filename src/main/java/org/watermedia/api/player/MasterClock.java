@@ -8,19 +8,9 @@ import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiConsumer;
 
-/**
- * Single source of truth for time, status, seek requests, and inter-thread coordination.
- * Uses a reentrant lock plus condition for thread synchronization.
- * <p>
- * The clock is PTS-drift based (like ffplay):
- * <ul>
- *   <li>{@code time = ptsDrift + now - elapsed * (1 - speed)} when playing (speed-corrected)</li>
- *   <li>{@code time = pts} when not playing (frozen)</li>
- * </ul>
- * Status is volatile for lock-free reads; all mutations happen under the lock. The clock never starts on its own: a
- * start, a seek or a rebuffer leaves it buffering, frozen where it will resume, until the player lands it on the
- * frames every stream has ({@link #land(double, int)}).
- */
+// SINGLE SOURCE OF TIME, STATUS AND SEEK REQUESTS. MUTATIONS RUN UNDER THE LOCK AND STATUS IS VOLATILE FOR READS
+// PTS-DRIFT BASED LIKE FFPLAY: time = ptsDrift + now - elapsed * (1 - speed) WHILE PLAYING, time = pts WHEN FROZEN
+// A START, SEEK OR REBUFFER LEAVES IT BUFFERING UNTIL THE PLAYER LANDS IT ON THE FRAMES EVERY STREAM HAS (land)
 final class MasterClock {
     // AUDIO PTS DRIFT FROM THE CLOCK, IN SECONDS, PAST WHICH update() RECALIBRATES ptsDrift
     private static final double DRIFT_RECALIBRATION_SEC = 0.050;
@@ -55,9 +45,7 @@ final class MasterClock {
     private volatile float fpsValue = 30.0f;
     private volatile long skipThresholdMs = 165;
 
-    // ==========================================================================
     // PUBLIC API: CLOCK
-    // ==========================================================================
 
     /** Returns the clock time in seconds, lock-free: speed-corrected {@code ptsDrift + now} while playing, else the frozen last PTS. */
     public double time() {
@@ -139,9 +127,7 @@ final class MasterClock {
     /** Returns the playback speed multiplier (1.0 = normal). */
     public double speed() { return this.speed; }
 
-    // ==========================================================================
     // PUBLIC API: STATUS
-    // ==========================================================================
 
     /** Registers the listener of every status transition, delivered in order outside the lock. */
     public void listener(final BiConsumer<Status, Status> listener) {
@@ -249,9 +235,7 @@ final class MasterClock {
         this.drain();
     }
 
-    // ==========================================================================
     // PUBLIC API: SEEK AND PAUSE
-    // ==========================================================================
 
     /**
      * Requests a seek, freezing the clock at the target in buffering; false without a pipeline to serve it (waiting,
@@ -353,9 +337,7 @@ final class MasterClock {
         return true;
     }
 
-    // ==========================================================================
     // PUBLIC API: THREAD COORDINATION
-    // ==========================================================================
 
     /** Blocks until the status changes or a new seek arrives, at most {@code timeoutMs} (0 waits for it). */
     public void awaitChange(final long timeoutMs) throws InterruptedException {
@@ -393,9 +375,7 @@ final class MasterClock {
         }
     }
 
-    // ==========================================================================
     // PUBLIC API: PIPELINE AND FRAME TIMING
-    // ==========================================================================
 
     /** Resets the pipeline state for a new run; the playback speed is a player setting and survives. */
     public void reset() {
@@ -436,9 +416,7 @@ final class MasterClock {
     /** Returns the lateness in milliseconds (~5 frames) past which a video frame is skipped. */
     public long skipThresholdMs() { return this.skipThresholdMs; }
 
-    // ==========================================================================
     // INTERNAL API
-    // ==========================================================================
 
     // DELIVERS QUEUED TRANSITIONS OUTSIDE THE LOCK: A MUTATOR HANDS ITS EVENT TO A RUNNING DRAINER, A NESTED ONE TO ITS
     // OUTERMOST CALL, AND halt() TO ITS CALLER, SO THE LISTENER NEVER RUNS UNDER THE LOCK
@@ -468,18 +446,14 @@ final class MasterClock {
         }
     }
 
-    // ==========================================================================
     // UTILITY
-    // ==========================================================================
 
     // WALLCLOCK IN SECONDS WITH NANOSECOND PRECISION
     private static double wallclock() {
         return System.nanoTime() / 1_000_000_000.0;
     }
 
-    // ==========================================================================
     // NESTED TYPES
-    // ==========================================================================
 
     // A SEEK TO targetMs REQUESTED AS epoch: FRAME-EXACT WHEN precise, AND SERVED FROM WHAT THE PLAYER ALREADY READ WHEN ahead AND IT REACHES
     record Seek(long targetMs, boolean precise, boolean ahead, int epoch) {}

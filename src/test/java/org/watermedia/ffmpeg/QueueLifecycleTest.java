@@ -28,9 +28,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 public class QueueLifecycleTest {
     private static final long WAIT_MS = 2_000L;
 
-    // ==========================================================================
     // INTERNAL API
-    // ==========================================================================
     @BeforeEach
     void natives() {
         assumeTrue(MediaBootstrap.ffmpegAvailable(), "FFmpeg natives unavailable");
@@ -159,9 +157,7 @@ public class QueueLifecycleTest {
         }
     }
 
-    // ==========================================================================
     // UTILITY
-    // ==========================================================================
 
     // FILLS packet AS A READ WOULD: 8 FRESH BYTES WITH THEIR OWN REFERENCE, STAMPED WITH pts
     private static AVPacket read(final AVPacket packet, final long pts) {

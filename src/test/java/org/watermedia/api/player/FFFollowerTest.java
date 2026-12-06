@@ -60,6 +60,7 @@ public class FFFollowerTest {
     private static final long SEEK_MS = 30_000L;
     private static final long JUMP_MS = 2_000L;    // PAST THE TOLERANCE, INSIDE THE REACH OF A CATCH-UP (FFMediaPlayer.CATCH_UP_MS)
     private static final int REPORTED_SEEKS = 4;   // THE THIRD CORRECTION IN A ROW IS REPORTED, THE FOURTH MUST STAY QUIET
+    private static final long MID_FRAME_MS = 10_000L + 500L / FPS; // HALFWAY BETWEEN THE FRAMES AT 10 000 AND 10 040 ms
 
     @TempDir
     static Path media;
@@ -67,9 +68,7 @@ public class FFFollowerTest {
 
     private boolean cache; // THE PROCESS-WIDE CACHE SWITCH AS THE CASE FOUND IT
 
-    // ==========================================================================
     // INTERNAL API
-    // ==========================================================================
 
     @BeforeAll
     static void boot() throws Exception {
@@ -138,9 +137,12 @@ public class FFFollowerTest {
     @Test
     @DisplayName("Corrections that keep missing the tolerance are reported once")
     void missedCorrectionsAreReportedOnce() {
-        // NO SEEK LANDS WITHIN A MILLISECOND OF THE SESSION, SO EVERY LANDING ASKS FOR THE NEXT ONE. THE START BUFFERS TOO
+        // THE SESSION PAUSES HALFWAY THROUGH A FRAME, WHERE NO LANDING CAN BE, SO EVERY ONE MISSES THE 1 ms TOLERANCE BY HALF A
+        // FRAME AND ASKS FOR THE NEXT. A PLAYING SESSION LET A CATCH-UP LAND WITHIN IT NOW AND THEN. THE START BUFFERS TOO
         try (final LogCapture capture = new LogCapture(WaterMedia.ID); final Session session = Session.open(1L)) {
             assertTrue(session.clock().start());
+            assertTrue(session.clock().seek(MID_FRAME_MS));
+            assertTrue(session.clock().pause(true));
             session.player().sync(session.clock().snapshot());
             assertTrue(PlayerWait.awaitCondition(() -> session.seeks() >= REPORTED_SEEKS + 1, ALIGN_TIMEOUT_MS), () -> "the corrections must keep coming: " + session);
             final long reports = capture.events().stream()
@@ -149,18 +151,15 @@ public class FFFollowerTest {
         }
     }
 
-    // ==========================================================================
     // UTILITY
-    // ==========================================================================
 
-    // PLAYING WITHIN THE TOLERANCE OF THE SESSION
+    // PLAYING WITHIN THE TOLERANCE OF THE SESSION. THE STATUS IS READ AFTER THE DRIFT: A SEEK BETWEEN BOTH READS FREEZES THE
+    // CLOCK AT ITS TARGET, WHICH LOOKS ALIGNED WHILE THE PLAYER STILL BUFFERS
     private static boolean aligned(final MediaPlayer player) {
-        return player.playing() && Math.abs(player.drift()) <= TOLERANCE_MS;
+        return Math.abs(player.drift()) <= TOLERANCE_MS && player.playing();
     }
 
-    // ==========================================================================
     // NESTED TYPES
-    // ==========================================================================
 
     // THE CLIP ON A LATE ORIGIN COUNTING ITS REQUESTS, THE PLATFORM THAT RESOLVES IT WITHOUT A REQUEST, A VIDEO-ONLY PLAYER RECORDING
     // EVERY STATUS IT HEARS AND THE SESSION CLOCK IT FOLLOWS. CLOSING RELEASES BOTH PLAYERS, UNREGISTERS THE PLATFORM AND CLOSES THE ORIGIN

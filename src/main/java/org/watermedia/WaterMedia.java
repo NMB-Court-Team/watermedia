@@ -609,6 +609,9 @@ public final class WaterMedia {
     public static final int ERR_IMAGEREADER_NO_MORE = 4154;
     public static final int ERR_IMAGEREADER_CLOSED_DECODING = 4155;
     public static final int ERR_IMAGEREADER_CLOSED = 4156;
+    public static final int ERR_IMAGEREADER_COPY_NO_FRAME = 4157;
+    public static final int ERR_IMAGEREADER_COPY_SMALL = 4158;
+    public static final int ERR_IMAGEREADER_CLOSED_LOCATING = 4159;
     // DdsHeader 4170-4209
     public static final int ERR_DDS_HEADER_TRUNCATED = 4170;
     public static final int ERR_DDS_MAGIC = 4171;
@@ -720,6 +723,7 @@ public final class WaterMedia {
     public static final int ERR_PNG_CHUNK_SIZE = 4446;
     public static final int ERR_PNG_CHUNK_DATA_STREAM = 4447;
     public static final int ERR_PNG_CHUNK_HEADER_STREAM = 4448;
+    public static final int ERR_PNG_CHUNK_TYPE_BYTES = 4449;
     // SBIT 4460-4479
     public static final int ERR_PNG_SBIT_TYPE = 4460;
     public static final int ERR_PNG_SBIT_LENGTH_GREYSCALE = 4461;
@@ -836,10 +840,10 @@ public final class WaterMedia {
     public static final int ERR_GIFREADER_LZW_EOF = 4724;
     public static final int ERR_GIFREADER_LZW_MIN_CODE = 4725;
     public static final int ERR_GIFREADER_LZW_FIRST_CODE = 4726;
-    public static final int ERR_GIFREADER_LZW_STACK = 4727;
     public static final int ERR_GIFREADER_SUBBLOCK_EOF = 4728;
     public static final int ERR_GIFREADER_SUBBLOCK_TRUNCATED = 4729;
     public static final int ERR_GIFREADER_SUBBLOCK_SIZE = 4730;
+    public static final int ERR_GIFREADER_DECODE_BUDGET = 4731;
     // JpegReader 4750-4869
     public static final int ERR_JPEG_NESTED_SOI = 4750;
     public static final int ERR_JPEG_FRAME_TYPE = 4751;
@@ -929,7 +933,6 @@ public final class WaterMedia {
     public static final int ERR_PNGREADER_IDAT_MISSING = 4921;
     public static final int ERR_PNGREADER_BKGD_NO_PLTE = 4922;
     public static final int ERR_PNGREADER_BKGD_INDEX_RANGE = 4923;
-    public static final int ERR_PNGREADER_FRAME_BOUNDARY = 4924;
     public static final int ERR_PNGREADER_FDAT_TRUNCATED = 4925;
     public static final int ERR_PNGREADER_FRAME_NO_DATA = 4926;
     public static final int ERR_PNGREADER_APNG_FRAME_COUNT = 4927;
@@ -948,14 +951,10 @@ public final class WaterMedia {
     public static final int ERR_PNGREADER_CHUNK_MISPLACED = 4940;
     public static final int ERR_PNGREADER_CHUNK_UNKNOWN = 4941;
     public static final int ERR_PNGREADER_HIST_NO_PLTE = 4942;
-    public static final int ERR_PNGREADER_INFLATE_TOO_LARGE = 4943;
     public static final int ERR_PNGREADER_INFLATE_OVERSIZE = 4944;
     public static final int ERR_PNGREADER_INFLATE_DICT = 4945;
     public static final int ERR_PNGREADER_INFLATE_STREAM = 4946;
-    public static final int ERR_PNGREADER_INFLATE_OVERSIZE_TAIL = 4947;
-    public static final int ERR_PNGREADER_INFLATE_DICT_TAIL = 4948;
     public static final int ERR_PNGREADER_INFLATE_INCOMPLETE = 4949;
-    public static final int ERR_PNGREADER_INFLATE_STREAM_TAIL = 4950;
     public static final int ERR_PNGREADER_INFLATE_FORMAT = 4951;
     public static final int ERR_PNGREADER_UNFILTER_EOF_FILTER = 4952;
     public static final int ERR_PNGREADER_UNFILTER_EOF_ROW = 4953;
@@ -964,6 +963,8 @@ public final class WaterMedia {
     public static final int ERR_PNGREADER_ROW_FORBIDDEN = 4956;
     public static final int ERR_PNGREADER_FILTER_UNKNOWN = 4957;
     public static final int ERR_PNGREADER_LUT_NO_PLTE = 4958;
+    public static final int ERR_PNGREADER_FRAME_LIMIT = 4959;
+    public static final int ERR_PNGREADER_FRAME_CORRUPTED = 4960;
     // WebPReader 5000-5039
     public static final int ERR_WEBPREADER_VP8_SMALL = 5000;
     public static final int ERR_WEBPREADER_VP8_INTERFRAME = 5001;
@@ -982,6 +983,7 @@ public final class WaterMedia {
     public static final int ERR_WEBPREADER_VP8L_SIGNATURE = 5014;
     public static final int ERR_WEBPREADER_VP8L_VERSION = 5015;
     public static final int ERR_WEBPREADER_VP8L_MISMATCH = 5016;
+    public static final int ERR_WEBPREADER_FILL_BUDGET = 5017;
     // Path 5040-5049
     public static final int ERR_SVG_PATH_SEGMENTS = 5040;
     public static final int ERR_SVG_PATH_NON_FINITE = 5041;
@@ -1015,6 +1017,7 @@ public final class WaterMedia {
     public static final int ERR_VP8L_BITS_READ_BURST = 5121;
     public static final int ERR_VP8L_BITS_READ_EOF = 5122;
     public static final int ERR_VP8L_BITS_BOOL_EOF = 5123;
+    public static final int ERR_VP8L_BITS_CONSUME_EOF = 5124;
     // ColorCache 5130-5139
     public static final int ERR_VP8L_CACHE_BITS = 5130;
     // HuffmanDecoder 5140-5159
@@ -1026,8 +1029,8 @@ public final class WaterMedia {
     public static final int ERR_VP8L_HUFFMAN_ZERO_LONG = 5145;
     // HuffmanTable 5160-5169
     public static final int ERR_VP8L_TABLE_OVERSUBSCRIBED = 5160;
-    public static final int ERR_VP8L_TABLE_CODE_LONG = 5161;
-    public static final int ERR_VP8L_TABLE_CODE_SLOW = 5162;
+    public static final int ERR_VP8L_TABLE_CODE_INVALID = 5161;
+    public static final int ERR_VP8L_TABLE_ENTRIES = 5163;
     // VP8LosslessDecoder 5170-5189
     public static final int ERR_VP8L_DECODER_TRANSFORM_DUP = 5170;
     public static final int ERR_VP8L_DECODER_GROUPS = 5171;
@@ -1050,6 +1053,7 @@ public final class WaterMedia {
     public static final int ERR_VP8_DECODER_FRAME_SMALL = 5208;
     public static final int ERR_VP8_DECODER_START_CODE = 5209;
     public static final int ERR_VP8_DECODER_MACROBLOCK_EOF = 5210;
+    public static final int ERR_VP8_DECODER_PARTITION_0_SMALL = 5211;
     // FFTranscoder 5230-5289
     public static final int ERR_FFTRANSCODER_JOB_NULL = 5230;
     public static final int ERR_FFTRANSCODER_NO_TRACK = 5231;
@@ -1085,6 +1089,9 @@ public final class WaterMedia {
     public static final int ERR_FFTRANSCODER_VIDEO_ENC_FORMAT = 5261;
     public static final int ERR_FFTRANSCODER_QUEUE_SILENCE = 5262;
     public static final int ERR_FFTRANSCODER_SIDE_DATA = 5263;
+    // Lookahead 5290-5299
+    public static final int ERR_LOOKAHEAD_CLOSED = 5290;
+    public static final int ERR_LOOKAHEAD_CANCELLED = 5291;
 
     // BOOTSTRAP AND APP 8000-8999
     // AppBootstrap 8000-8019
@@ -1180,9 +1187,7 @@ public final class WaterMedia {
 
     private WaterMedia() {}
 
-    // ==========================================================================
     // PUBLIC API
-    // ==========================================================================
     /**
      * Loads every module, once for the life of the process; nothing is ever unloaded. Each module decides by
      * itself whether this side needs it and handles the parts it can live without (the file server, FFmpeg);
@@ -1301,17 +1306,13 @@ public final class WaterMedia {
         if (!clientSide()) throw new IllegalStateException(DataTool.errCode(ERR_CORE_CLIENT_ONLY) + "Failed to create " + type.getSimpleName() + ", it is client-only and this is a server environment");
     }
 
-    // ==========================================================================
     // UTILITY
-    // ==========================================================================
     // THE ONE FAILURE EVERY ACCESSOR GIVES BEFORE start(); ITS VOLATILE READ MUST COME BEFORE THE ENVIRONMENT READ
     private static void requireStarted() {
         if (!started) throw new IllegalStateException(DataTool.errCode(ERR_CORE_NOT_STARTED) + "Failed to read the environment, " + NAME + " has not started");
     }
 
-    // ==========================================================================
     // NESTED TYPES
-    // ==========================================================================
     /**
      * One unit of WaterMedia's load: an API or a companion module that {@link WaterMedia#start} creates and starts once
      * per process. Each subclass knows by itself whether it is loaded: its constructor flips its own flag on the first

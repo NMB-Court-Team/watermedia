@@ -240,9 +240,7 @@ public final class FFDecoder implements Decoder {
         this.host = host;
     }
 
-    // ==========================================================================
     // CONTROL
-    // ==========================================================================
     /** Spawns the reader of the main input, which opens it, reports it to the host and starts the decoders and the reader of a separate track. */
     public void start() {
         final Thread demux = this.thread("demux", this::demuxLoop);
@@ -336,9 +334,7 @@ public final class FFDecoder implements Decoder {
         return thread == this.main.thread || thread == this.track.thread || thread == this.videoDecodeThread || thread == this.audioDecodeThread;
     }
 
-    // ==========================================================================
     // STATE
-    // ==========================================================================
     /** Returns the queue of decoded video frames, read by one consumer thread. */
     public FrameQueue videoFrames() { return this.videoFrameQueue; }
     /** Returns the queue of decoded audio frames, read by one consumer thread. */
@@ -478,9 +474,7 @@ public final class FFDecoder implements Decoder {
         return fallback;
     }
 
-    // ==========================================================================
     // INTERNAL API
-    // ==========================================================================
     // OPENS THE SEPARATE AUDIO TRACK AND PICKS ITS STREAM (SEE audioIndex); FALSE WHEN IT CANNOT PLAY OR AN ABORT CUT THE OPEN SHORT
     boolean initAudioTrack(final Track track, final int stream, final String language) {
         final URI trackUri = track.uri();
@@ -529,9 +523,7 @@ public final class FFDecoder implements Decoder {
         return false;
     }
 
-    // ==========================================================================
     // READER THREADS
-    // ==========================================================================
     // THE MAIN READER: OPENS THE INPUTS AND THE DECODERS, REPORTS THEM AND STARTS EVERY OTHER THREAD BEFORE IT READS
     private void demuxLoop() {
         try {
@@ -706,9 +698,7 @@ public final class FFDecoder implements Decoder {
                 : this.audioPacketQueue.empty() && enough(this.videoPacketQueue, VIDEO_PACKET_QUEUE_BYTES);
     }
 
-    // ==========================================================================
     // VIDEO DECODE THREAD
-    // ==========================================================================
     // DECODES ITS QUEUE UNTIL stop(): A SEEK ONLY CHANGES THE GENERATION OF THE PACKETS THAT COME, AND THE END OF THE INPUT DRAINS THE CODEC
     private void videoDecodeLoop() {
         final AVFrame tempFrame = avutil.av_frame_alloc();
@@ -928,9 +918,7 @@ public final class FFDecoder implements Decoder {
         return true;
     }
 
-    // ==========================================================================
     // AUDIO DECODE THREAD
-    // ==========================================================================
     // DECODES ITS QUEUE UNTIL stop(), AS THE VIDEO DECODER DOES
     private void audioDecodeLoop() {
         final AVFrame tempFrame = avutil.av_frame_alloc();
@@ -1200,9 +1188,7 @@ public final class FFDecoder implements Decoder {
         return true;
     }
 
-    // ==========================================================================
     // PIPELINE THREADS
-    // ==========================================================================
     // AN UNSTARTED PIPELINE THREAD OF THE PLAYER'S GROUP, SO A CALLER CAN PUBLISH IT IN ITS FIELD BEFORE IT RUNS
     private Thread thread(final String role, final Runnable task) {
         final Thread thread = THREADS.newThread(task);
@@ -1210,9 +1196,7 @@ public final class FFDecoder implements Decoder {
         return thread;
     }
 
-    // ==========================================================================
     // INPUT
-    // ==========================================================================
     // WHAT FFMPEG OPENS FOR uri: THE PLAYER'S CACHED COPY, A LOCAL PATH OR THE URI ITSELF; NULL WHEN AN ABORT CUT THE CACHE WAIT
     // SHORT, SO THE CALLER NEVER OPENS THE ABANDONED SOURCE
     private String url(final URI uri) {
@@ -1316,9 +1300,7 @@ public final class FFDecoder implements Decoder {
         return true;
     }
 
-    // ==========================================================================
     // INIT
-    // ==========================================================================
     // OPENS THE INPUT, PICKS THE STREAMS AND OPENS THEIR DECODERS; FALSE WHEN NOTHING CAN PLAY (failure SAYS WHY) OR AN ABORT CUT IT SHORT
     private boolean init() {
         try {
@@ -1736,9 +1718,7 @@ public final class FFDecoder implements Decoder {
         return true;
     }
 
-    // ==========================================================================
     // CLEANUP
-    // ==========================================================================
     private void free() {
         LOGGER.debug(IT, "Freeing the FFmpeg decoder...");
 
@@ -1793,9 +1773,7 @@ public final class FFDecoder implements Decoder {
         LOGGER.debug(IT, "FFmpeg decoder freed");
     }
 
-    // ==========================================================================
     // UTILITY
-    // ==========================================================================
     // WHETHER queue HOLDS ALL A READER READS AHEAD: bytes, OR THE READ AHEAD TIME IN MORE THAN A FEW PACKETS
     private static boolean enough(final PacketQueue queue, final long bytes) {
         return queue.holds(bytes, READ_AHEAD_PACKETS, READ_AHEAD_MS);
@@ -1902,7 +1880,6 @@ public final class FFDecoder implements Decoder {
         return dash < 0 ? code : code + first.substring(dash);
     }
 
-    // ==========================================================================
     // NESTED TYPES
     // ==========================================================================
     // THE READER OF AN INPUT: ITS THREAD, AND THE FLAG INTERRUPT READS FOR ITS CONTEXT, RAISED BY AN ABORT AND BY A SEEK THAT CUTS A

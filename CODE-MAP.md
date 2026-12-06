@@ -8,13 +8,18 @@
 ## NOTEPAD
 
 Quick notes, pending tasks and reminders of the owner and the agents. The owner manages it.
-- 2026-11-27: `INFORME.md` (untracked, Spanish) holds the seek and buffering investigation with the rework of
-  `FFDecoder`, `FFMediaPlayer` and the follower of `MediaPlayer`. Phases F0 to F4 are in (track seek flag, input
+- 2026-11-27: the seek and buffering rework of `FFDecoder`, `FFMediaPlayer` and the follower of `MediaPlayer` shipped
+  in 3.0.4 (its report `INFORME.md` was deleted on 2026-12-02, §7.5 maps the result). Phases F0 to F4 are in (track seek flag, input
   options, follower landing and aim, then generations, floors, a reader per input, landings, buffering by the least
   buffered stream, the follower's guide and catch-up). F5, the FFmpeg patch that keeps an HLS segment's connection
-  across googlevideo's intermittent redirect, is in the natives recipe (`binaries/tools/ffmpeg-http-keepalive.patch`)
-  but the natives are not rebuilt yet. It carries the backport of upstream b66d2aca0f (a connection reused for another
-  host sent it the credentials), a fix n9.0.2 lacks.
+  across googlevideo's intermittent redirect, ships in the 9.0.3 natives (`binaries/tools/ffmpeg-http-keepalive.patch`).
+- 2026-11-28: the owner chose FFmpeg 9.0.3 over 9.1 for stability (9.0.3 carries the #280 fix, 9.1 does not). Fork
+  `d5abfe5798`, Binaries recipe `95f0a76` and natives `a1c61fd` (runs 46219205569 and 46222373626, repacked locally),
+  core `aa173e80`. The 9.0.2 API jar leaves Binaries once the core is on 9.0.3, because Binaries CI builds the core's
+  master. Both 3.0.4 releases shipped on 2026-12-02 (the core requires Binaries 3.0.4). The unpushed 9.1 port (fork patches, headers and keep-alive patches,
+  `--disable-libcurl` with its probe) is kept as `git am` patches in `A:\dev\cpp\ffmpeg-9.1-recipe`. It misses the
+  bump of the fork's root `platform/pom.xml`. `ffmpeg_source_sha256` reproduces GitHub's archive (`TZ='PST+8'`, or
+  `'PDT+7'` in summer, `git -c core.autocrlf=false archive --format=zip`) and must be checked after the push.
 
 ## SCRAPPED IDEAS
 
@@ -32,8 +37,11 @@ lists wave of 2026-11-17 (`player.whitelist`, `player.blacklist`, `WhitelistExce
 download wave of 2026-11-22 (`FFTranscoder`, `MediaDownloader`, `DownloadDialog`, `ChoiceGrid`, `Container.MP3`/`M4A`)
 and the working directory fix of 2026-11-22 (`AppEnvironment`: a jar in `mods` runs from the instance root, the app
 points WaterConfig at its home) and the demux fix of 2026-11-23 (no blocking packet put) and the seek rework of
-2026-11-27 (seek generations and floors, one reader per input, landings, buffering by the least buffered stream)
-folded in.
+2026-11-27 (seek generations and floors, one reader per input, landings, buffering by the least buffered stream) and
+the image decoder audit of 2026-11-29 (GIF, PNG and WebP: per-pass frame cap and delay floor in `Limits`, row-range
+hand-off, streaming PNG inflate, new GIF LZW, two-level VP8L tables, reusable VP8 decoder bit-exact with FFmpeg) and
+its lookahead wave (`Lookahead` frames decoded ahead on shared threads for GIF, APNG and animated WebP, `copyTo`
+partial frame copies, PNG corrupted-data refusal, WebP per-pass fill cap, metadata control-character stripping) folded in.
 Symbol names are exact; line numbers are omitted on purpose.
 Legend: ⚠ gotcha or hard rule, ↪ reuse pointer ("to do X use Y").
 
@@ -76,8 +84,8 @@ Where to look (task → section → entry point):
   root and Binaries changelogs may share facts. Inline `code` for identifiers, files, config keys and paths; _italics_ for mods, launchers, external
   programs, libraries and license names (_WATERMeDIA: Binaries_, _FFmpeg_, _libplacebo_, _yt-dlp_, _Sodium_,
   _TLauncher_), while OSes, graphics/audio APIs, loaders, platforms and formats stay plain. The product is WATERMeDIA
-  in prose and `WaterMedia` only in code. ⚠ No em or en dashes, code comments included: use a colon, comma,
-  semicolon or parentheses.
+  in prose and `WaterMedia` only in code. ⚠ No em or en dashes, code comments included: use a colon, comma or
+  parentheses.
 - **Special rules of this project** (general rules such as Gradle commands, language, code pattern, tests and git live
   in AGENTS.md, kept outside the repository at `A:\ai\AGENTS.md`, and are not repeated here)
   - Two Gradle builds in one tree: the root build `watermedia` and the included build `binaries/` (which includes the
@@ -144,26 +152,19 @@ The generic version of these rules lives in AGENTS.md → "Code pattern"; this i
 - Class order: `private static final Marker IT = MarkerManager.getMarker(X.class.getSimpleName())`, constants grouped
   under uppercase section comments, static state, fields, constructor, public API, protected hooks, private helpers and
   a trailing `// UTILITY` section.
-  - Section dividers (owner rule, 2026-11-01): one look everywhere, the three-line box of 81 columns
-    (`// ====...====` / `// TITLE` / `// ====...====`, four-space indent). Every class but a tiny single-section one
-    (under ~80 lines) is split by visibility in this order: header without a box (`IT`, constants, static state, fields,
-    constructors), `PUBLIC API`, `INTERNAL API` (protected and package-private), `HELPERS` (private), `UTILITY`
-    (static helpers), `NESTED TYPES` (always last). Long classes keep topic boxes (`DEMUX THREAD`, `MODE 1: STATIC
-    IMAGE`, `PUBLIC API: FFMPEG`) ordered inside that sequence instead of a `HELPERS` box. No one-line
-    `// ==== X ====` banners and no plain `// UTILITY` comments remain. ⚠ No em or en dashes anywhere in the sources,
-    comments and log messages included (0 left on 2026-11-01).
-    ⚠ `PUBLIC API` boxes belong only to the `public_packages` (owner rule, 2026-11-05). `api.codecs` is experimental
-    public API (breaking changes skip the version schema) through `CodecsAPI`, `ImageReader` (the decoder) and `Encoder`
-    (the encoder); its subpackages are internal. Internal code (`tools`, `bootstrap/**`, `api.platform.web`,
-    `api.codecs.*`, Binaries) and tests drop the plain box, so public members follow the header directly; topic boxes
-    keep only the topic (`PIXELS`, `NATIVE TLS`, `WRITER SIDE (DECODE THREAD)`), and a private section repeating a
-    public topic becomes `HELPERS: X` (`OpenGLRenderBackend`, `VulkanRenderBackend`).
+  - Section comments are one uppercase line each. The divider boxes of 2026-11-01 were collapsed into them on
+    2026-11-29, so classes keep that order: header (`IT`, constants, static state, fields, constructors), `PUBLIC API`
+    (only in the `public_packages`), `INTERNAL API`, `HELPERS`, `UTILITY`, `NESTED TYPES`, with topics such as
+    `DEMUX THREAD` or `HELPERS: X` inside it. ⚠ No em or en dashes anywhere in the sources, comments and log messages
+    included.
+  - `api.codecs` is experimental public API (breaking changes skip the version schema) through `CodecsAPI`,
+    `ImageReader` (the decoder) and `Encoder` (the encoder). Its subpackages are internal.
   - A marker is shared across a package only for decoder families: `VP8LosslessDecoder.IT` (used by
     `HuffmanDecoder`) and `VP8LossyDecoder.IT` (used by `VP8BoolDecoder`).
   - Modules are the classes themselves: `WaterMediaConfig`, `WaterMediaBinaries`, `NetworkAPI`, `CodecsAPI` and
     `PlayerAPI` extend `WaterMedia.Module`, guard a public constructor with `private static final AtomicBoolean
     LOADED` (`compareAndSet(false, true)` or a coded ISE "Failed to load X, it is already loaded"; Binaries keeps an
-    uncoded "X is already loaded") and override `protected start(...)` in their `INTERNAL API` box. Utility classes are
+    uncoded "X is already loaded") and override `protected start(...)` in their `INTERNAL API` section. Utility classes are
     `final` with `private X() {}` (e.g. `DataTool`, `PlatformAPI`, `RenderSystem`).
 - Shared counters are guarded by the owning state monitor; read them under the lock and log outside it.
 - Logging
@@ -200,9 +201,13 @@ The generic version of these rules lives in AGENTS.md → "Code pattern"; this i
   constant, never between another comment and a Javadoc.
 - Javadoc: one line (`/** Returns|Creates|Reads ... */`) by default; multi-line `@param`/`@return`/`@throws` only for
   complex contracts such as the `MediaPlayer` control surface; never `/** @return ... */` one-liners; none on private
-  or package-private members (plain comments instead). `gradle javadocInventory` checks only `public_packages`.
+  or package-private members (plain comments instead). `gradle javadocInventory` parses `src`, `binaries/src`,
+  `binaries/tools` and `modloaders/src` with javac and lists Javadoc on private or package-private declarations
+  (enum constructors count as private, interface members as public), Javadoc without a description, and public
+  methods without Javadoc in the main sources of the `public_packages` (overrides and types that are local, anonymous
+  or nested in a non-public type are left out).
 - Tests: test methods carry no `test` prefix and `@Nested` groups no `Tests` suffix; a class with a single topic
-  stays flat; boxes are `INTERNAL API` (hooks and probe `main`s), `UTILITY` and `NESTED TYPES`.
+  stays flat; sections are `INTERNAL API` (hooks and probe `main`s), `UTILITY` and `NESTED TYPES`.
   `public class XTest` with a class Javadoc starting with "Verifies", `@DisplayName` on class and methods,
   explicit static `Assertions` imports, `@Nested` groups; shared helpers in `src/test/java/org/watermedia/test/support`;
   timing assertions bracket the measured call with `System.nanoTime()` instead of fixed tolerances.
@@ -243,12 +248,19 @@ Package map (`src/main/java/org/watermedia`):
   `PixelFormat`, `SampleType`, `Metadata`, `Track`, `MathUtil`, `MathEases`.
 - `bootstrap`: `AppBootstrap`, `DefensiveCheck`, `ForgeBootstrap`, `NeoBootstrap`, `FabricBootstrap`; `bootstrap/app` (runtime), `app/render` (+`opengl`, `vulkan`), `app/element`, `app/ui`,
   `app/screen`.
-- `tools`: `DataTool`, `FFTool`, `IOTool`, `JSONTool`, `M3UTool`, `ThreadTool`.
+- `tools`: `DataTool`, `IOTool`, `JSONTool`, `M3UTool`, `ThreadTool`.
+- `ffmpeg`: the isolated side of the FFmpeg bindings (`FFmpeg` root, `FFDecoder`, `FrameQueue`, `PacketQueue`,
+  `Placebo`, `FFEncoder`, `FFTool`, `Frames`, `NativeLog`); `internal/ffmpeg`: the binding-free boundary
+  (`Backend`, `IsolatedLoader`, `Ffmpeg`, `Decoder`, `DecoderHost`, `Frame`, `FrameSource`, `Scaler`, `Pixels`,
+  `Supports`, `Types`).
 
 ## 4. Build system, CI and release
 
 ### Gradle (root `build.gradle` + `gradle/common.gradle`, Gradle 9.6.1, Java release 17)
-- Configurations: `include` (merged into the jar: `binaries/libs/ffmpeg-<ffmpeg_version>.jar` + `org.bytedeco:javacpp`),
+- Configurations: `include` (compile-only here; never merged: `binaries/libs/ffmpeg-<ffmpeg_version>.jar` +
+  `org.bytedeco:javacpp`), `embeddedBindings` / `embeddedNatives` (the jars the release jar carries as
+  `META-INF/watermedia/bytedeco/*` and `META-INF/watermedia/javacpp/*` so the isolated loader reads them),
+  `jarJar` (nested under `META-INF/jarjar`:
   `jarJar` (nested under `META-INF/jarjar`: `com.github.SrRapero720:waterconfig:<waterconfig_version>`, range
   `waterconfig_range`), `compileOnlyApi` (xz, `:modloaders`, gson, joml, log4j, LWJGL 3.3.6 modules, JavaFX 21 for the
   host classifier; never packaged), `launcher` (what the standalone launcher downloads: gson, joml, log4j, LWJGL +
@@ -257,10 +269,11 @@ Package map (`src/main/java/org/watermedia`):
 - Source sets: `main.java.srcDirs += binaries/src/main/java`; `main`/`test` runtime classpath +=
   `binaries/build/resources/main` (built by the Binaries `:processResources`); `tools.java.srcDirs = src/test/tools`.
 - Tasks: `nestedJars` (rewraps jarJar libs with FML `GAMELIBRARY` manifest, `Automatic-Module-Name`, generated
-  `fabric.mod.json`, 1980 stamps, writes `metadata.json`), `bootstrapProperties` (launcher catalog with versions, nested
-  file list and SHA-256 of every `launcher` jar → `build/bootstrap/bootstrap.properties`), `jar` (Main-Class `AppBootstrap`, merges `include`,
-  excludes `META-INF/versions/`, `META-INF/maven/**/*.xml`, `org/watermedia/binaries/**`), `sourcesJar` (same
-  exclusion), `javadocInventory` (documentation), `removeSemicolonSpace` (formatting; enhanced-for colons of `src`, `binaries/src`
+  `fabric.mod.json`, 1980 stamps, writes `metadata.json`), `embeddedBindings` (extracts the API jars and writes their
+  manifests; `jar` embeds the result), `bootstrapProperties` (launcher catalog with versions, nested
+  file list and SHA-256 of every `launcher` jar → `build/bootstrap/bootstrap.properties`), `jar` (Main-Class `AppBootstrap`, embeds
+  `embeddedBindings`, excludes `META-INF/versions/`, `META-INF/maven/**/*.xml`, `org/watermedia/binaries/**`), `sourcesJar` (same
+  exclusion), `javadocInventory` (documentation, the Javadoc check of §2), `removeSemicolonSpace` (formatting; enhanced-for colons of `src`, `binaries/src`
   and `binaries/tools`, never the ternaries of counted `for` lines), `test` (JUnit Platform,
   `maxHeapSize=test_max_heap`, `-XX:MaxDirectMemorySize=test_max_direct_memory`, `--enable-native-access=ALL-UNNAMED`,
   `--sun-misc-unsafe-memory-access=allow` on Java ≥ 23, properties `watermedia.test.requireNatives`,
@@ -273,11 +286,13 @@ Package map (`src/main/java/org/watermedia`):
   `release=true` makes `X.Y.Z` an exact match and resumes at `X.Y.Z+1`). Outputs `<name>range` (Maven),
   `<name>depends` and `<name>breaks` (Fabric JSON predicates). Examples: `forgerange=[40.3.10,41),...,[64,67)`,
   `neorange=[21.1.0,21.2),...`, `neofmlrange=[4,5),[10,13)`, `javarange=[17,26)`,
-  `minecraftrange=[1.18.2],[1.19.2],...` (exact), `binariesrange=[3.0.1],[3.0.2,3.1)`. Forge 66 and NeoForge 26.3.0.x
+  `minecraftrange=[1.18.2],[1.19.2],...` (exact), `binariesrange=[3.0.4],[3.0.5,3.1)`. Forge 66 and NeoForge 26.3.0.x
   (FML 12) are MC 26.3. The Binaries build computes `watermediarange` the same way.
-  ⚠ Both companion minimums are 3.0.1: that version moved the base class Binaries extends (`WaterMedia.Module`), so a
-  3.0.0 half fails to link (`NoClassDefFoundError`, watermedia#278). Raise both `binariesversions` and the Binaries
-  `watermediaversions` whenever a release changes a member the other half links (list in §5 "Binaries module").
+  ⚠ The Binaries `watermediaversions` minimum is 3.0.1: that version moved the base class Binaries extends
+  (`WaterMedia.Module`), so a 3.0.0 half fails to link (`NoClassDefFoundError`, watermedia#278). The core's
+  `binariesversions` is 3.0.4, the first Binaries with the FFmpeg 9.0.3 natives (Twitch and Kick segments, keep-alive
+  credentials). Raise both whenever a release changes a member the other half links (list in §5 "Binaries module"),
+  and `binariesversions` alone when a core fix needs newer natives.
 - `openranges=true` (Binaries only) turns every game, loader and Java interval into one `[low, null)` span from its
   oldest minimum: Maven `[40.3.10,)`, Fabric `>=1.18.2`, no gap above. Its loader lists keep only that minimum;
   `minecraftversions` and `javaversions` stay full because the stores publish them. The companion `watermediarange`
@@ -302,7 +317,7 @@ Package map (`src/main/java/org/watermedia`):
   metadata (⚠ `components.java` would leak `:modloaders` stubs and host libs to mods). JitPack serves it (see CI).
 - `gradle.properties` groups: runtime (`org.gradle.*`), identity (`id`, `libname`, `group`, `version`, `versiontype`,
   `mainclass`, `github`, `modrinthid`, `curseforgeid`), loader ranges, info (`license`, `authors*`, `credits`,
-  `description`), publishing (`modloaders`), plugin/toolchain pins (`osdetector_version`, `publish_version`,
+  `description`), publishing (`modloaders`, the Discord announcement's `discord_roles` and `binaries_github`), plugin/toolchain pins (`osdetector_version`, `publish_version`,
   `gradle_version`, `java_test_version`, `java_compat_version`, `java_release`), library versions (`ffmpeg_version`,
   `xz_version`, `waterconfig_version/_range`, `junit_version`, `log4j_version`, `gson_version`, `lwjgl_version`,
   `joml_version`, `javafx_version`), test runtime (`test_max_heap`, `test_max_direct_memory`, `test_lwjgl_stack`,
@@ -316,13 +331,14 @@ Package map (`src/main/java/org/watermedia`):
   `org.watermedia.libs.xz`; `jar` disabled. `processResources` adds `tools/ffmpeg-manifest.properties` under `META-INF`.
   Publication `binaries`: the `shadowJar` alone, artifactId `slug` (`watermedia-binaries`, the repository name).
 - `binaries/gradle.properties`: id `watermedia_binaries`, `watermediaversions`, FFmpeg provenance (`ffmpeg_version`
-  `9.0.2-1.5.14`, `ffmpeg_variant=lgpl`, `ffmpeg_source_*` of the fork `SrRapero720/javacpp-presets` branch
+  `9.0.3-1.5.14`, `ffmpeg_variant=lgpl`, `ffmpeg_source_*` of the fork `SrRapero720/javacpp-presets` branch
   `ffmpeg-watermedia-custom`, SHA pins of FFmpeg, libxml2, OpenSSL, Vulkan headers, Maven, CMake, Meson, Microsoft JDK).
 
 ### Native rebuild pipeline (`binaries/tools`, workflow `binaries/.github/workflows/ffmpeg-rebuild.yml`)
 1. `SetupJava.ps1 -Platform <p>` (pinned Microsoft JDK), `SetupNativeTools.ps1` (Maven, CMake, Meson on Linux),
    `SetupLinuxNative.ps1` (Raspberry Pi userland, linux-arm64 only).
-2. `RebuildFFmpeg.ps1 -Platform <p>`: downloads and verifies sources into `build/nr`, patches `cppbuild.sh`/`pom.xml`
+2. `RebuildFFmpeg.ps1 -Platform <p>` (on CI Windows from a copy of the checkout in `D:\w`, because Python resolves
+   a `subst` drive back and Meson then mixes both roots. The script refuses a source prefix past 53 characters): downloads and verifies sources into `build/nr`, patches `cppbuild.sh`/`pom.xml`
    (LGPL/GPL switch, no OpenCL, `ffmpeg-headers.patch`, then `ffmpeg-http-keepalive.patch`), `mvn package` of the preset, import-closure check, smoke DASH
    fixture, `VerifyFFmpeg.java` (versions, Vulkan bindings, `libplacebo`, `libkvazaar`, licenses) and `VerifyTLS.java`
    (~35 HTTPS/HLS/DASH trust and header-isolation cases) in clean JVMs → `build/rebuilt/<platform>/`.
@@ -330,11 +346,14 @@ Package map (`src/main/java/org/watermedia`):
    wrapper jar and `ffmpeg-manifest.properties` (DEFLATE 9, SHA-256 per native).
 - `ffmpeg-headers.patch` makes libavformat send `Authorization`, `Proxy-Authorization`, `Cookie`, `Cookie2`,
   `X-WaterMedia-Token` and a custom `Host` only to the original origin across redirects and nested HLS/DASH reads.
-- `ffmpeg-http-keepalive.patch` (`ffmpeg_keepalive_patch_sha256`, manifest `keepalive.patch.sha256`, five commits of
-  `http.c`): the backport of FFmpeg b66d2aca0f (a connection is reused only for its own host, a credential leak 9.0.2
-  carries), a resend once when a kept connection dies before any reply, no reuse of a half-read reply, a second kept
-  connection for the other host of a redirect and the 302's own connection kept when its body is complete. An HLS
-  segment googlevideo redirects costs one handshake instead of two (it closes on the 302, so not zero).
+- `ffmpeg-http-keepalive.patch` (`ffmpeg_keepalive_patch_sha256`, manifest `keepalive.patch.sha256`, 13 changes of
+  `http.c`, `http.h` and `protocols.texi` listed in its header, on top of 9.0.3's e7e9e6399c that reuses a connection
+  only for its own host): a resend once when a kept connection dies before any reply, no reuse of a half-read reply, a second kept connection for the other host of a redirect and the 302's own
+  connection kept when its body is complete. Audit fixes: proxy connections reused per origin, `ff_http_do_new_request2`
+  serves only the previous request's hosts, per-reply reset of gzip input, ICY interval and Retry-After, no reply
+  without a status line, chunk-size overflow refused, kept 401/407 connections, a new connection after
+  `Connection: close`, idle connection closed when unused, kept connections polled before reuse, non-blocking CONNECT
+  tunnels. An HLS segment googlevideo redirects costs one handshake instead of two (it closes on the 302, so not zero).
   ⚠ Added to the recipe on 2026-11-27, the installed natives predate it until the next rebuild.
 
 ### CI (`.github/workflows`)
@@ -351,13 +370,26 @@ Package map (`src/main/java/org/watermedia`):
   `gradle build`, keeps `build/libs` as artifact `libs`) → `release` (`publishGithub`) → `curseforge` and `modrinth`
   (`publish<Store>` over the artifact, `-x jar -x sourcesJar`) → `<store>-description` after its own store's upload.
   A store that fails never holds the other back, and re-running a red description job never uploads again.
+  `curseforge` hands its upload result (`build/publishMods/publishCurseforge.json`, the only source of the file id while
+  the file waits for approval) to `curseforge-file`, which attaches it to the GitHub release as `curseforge.json`.
+  `discord` runs once `curseforge-file` and both description jobs succeed (tags only): `gradle announceDiscord` posts the
+  3.0.2 announcement layout without the tagline, mentioning `discord_roles`, with `mods.cf/f/<id>` links read from the
+  `curseforge.json` of this release and of the latest `binaries_github` release, Modrinth and JitPack lines for both, and
+  both whole changelogs (the Binaries one only when its latest release is this version). Discord refuses content past
+  2000 characters (webhooks too), so the text goes in as many messages as it needs, cut between lines and never between
+  an entry and its sub-entries, and only the first one pings (the owner chose that over an embed on 2026-12-02). A part
+  that fails after others went out leaves them posted, so a re-run repeats them. ⚠ It fails when the latest Binaries is below
+  `binariesversions`: tag Binaries first when both ship, then re-run `discord`. Releases before 3.0.4 have no
+  `curseforge.json` (3.0.4 got both by hand). Run it locally with `DISCORD_WEBHOOK` to announce a release again.
   `workflow_dispatch` (input `store`: `all`, `curseforge`, `modrinth`) skips the build and uploads and only syncs the
   descriptions from the README of the selected ref. Jobs share `.github/actions/setup-build` (Gradle version,
   `SetupJava.ps1`, setup-gradle). Secrets: `CURSEFORGE_TOKEN`, `MODRINTH_TOKEN` (needs "Write projects"),
-  `CURSEFORGE_SESSION` and `CURSEFORGE_AUTHORS_USER` (the authors site cookies; renew both together).
+  `CURSEFORGE_SESSION` and `CURSEFORGE_AUTHORS_USER` (the authors site cookies; renew both together), `DISCORD_WEBHOOK`
+  (core only).
 - Binaries CI (`binaries/.github/workflows/building-*.yml`, push/PR on `master`, `3.0.x` and tags): checks out the
   core `SrRapero720/watermedia@master` and the Binaries revision into its `binaries/` folder, then builds Binaries as root.
-  `building-release.yml` mirrors the core release jobs (`-x shadowJar`, its own `setup-build` under `watermedia/binaries`).
+  `building-release.yml` mirrors the core release jobs (`-x shadowJar`, its own `setup-build` under `watermedia/binaries`),
+  `curseforge-file` included, and never announces: the core's `discord` job links its latest release.
 - JitPack (`jitpack.yml` in each repository, JDK 25): ⚠ a custom `install` runs `publishToMavenLocal`, because the
   default command passes `-Pversion=<branch>-<hash>-1` and the `versiontype` check rejects it; JitPack serves the
   `org.watermedia` artifacts as `com.github.SrRapero720:<repository>:<ref>`. Binaries' `install` clones the core master
@@ -519,10 +551,15 @@ status queries `ffmpegLoaded`, `ffmpegError` and `vulkanDecode` stay supported. 
     formats sniff as IMAGE without a reader (BMP, TIFF, PSD, JP2, JXL, ICO, DDS, QOI, EXR, HEIF/AVIF...).
   - `ffmpegLoaded()`, `ffmpegError()`, `vulkanDecode()` (FFmpeg lists a `vulkan` hwdevice AND `FFTool.vulkanBindings()`).
   - `start(...)`: server → return; no Binaries class → WARN; else `startFFmpeg()`: honours `codecs.ffmpeg.disable`,
-    builds the preload path (`WaterMediaBinaries.pathOf("ffmpeg")` then `codecs.ffmpeg.customPath`), sets JavaCPP
-    properties, logs component versions, probes hwdevice types, `FFTool.startTLS()`, publishes `ffmpegLoaded`. Failure
-    → `ffmpegFailure` (boolean accessor only). FFmpeg's log goes to the WaterMedia logger under the `FFmpeg` marker
-    (nested `NativeLog`, installed once by `startFFmpeg`): the preset's C trampoline `setLogCallback` formats each line
+    asks `Backend.get()` for the isolated side, then `Ffmpeg.boot(binaries install, codecs.ffmpeg.customPath)`, which
+    builds the preload path, windows the JavaCPP properties, logs component versions, probes hwdevice types, runs
+    `FFTool.startTLS()` and reports `loaded()`/`failure()`/`vulkan()`. Failure → `ffmpegFailure` (boolean accessor
+    only). `Backend` extracts the embedded binding jars (SHA-256 verified) into `<tmp>/bytedeco/<ffmpeg_version>`,
+    loads them plus `org.watermedia.ffmpeg.*` in a parent-last `URLClassLoader` (see `docs/FFMPEG-ISOLATION.md`), and
+    keeps the plain class loader only when the shared class path already resolves `org.bytedeco` to WaterMedia's own
+    jars (the standalone app) or when the release resources are absent (a development class path). FFmpeg's log goes
+    to the WaterMedia logger under the `FFmpeg` marker
+    (`org.watermedia.ffmpeg.NativeLog`, installed once by `FFmpeg.boot`): the preset's C trampoline `setLogCallback` formats each line
     and filters by `av_log_get_level` natively, so no `va_list` crosses into Java, and the callback only joins a
     thread's fragments and queues the line (`CAPACITY` 4096, then dropped and warned once). One `FFmpeg-Log` daemon
     thread logs it: FFmpeg ERROR and worse as ERROR, WARNING as WARN, INFO as DEBUG (its INFO lines name every URL it
@@ -536,16 +573,25 @@ status queries `ffmpegLoaded`, `ffmpegError` and `vulkanDecode` stay supported. 
   (reader-owned reused direct buffer at position 0), `rewind()`, `dispose()`. Public: `name()`, `frameWidth()/Height()`
   (after filters), `pixelFormat()`, `scan()/repeat()/frameCount()/duration()/delays()/averageFps()/variableFrameRate()`,
   `delay()`, `metadata()` (fresh frozen snapshot), `addFilter(ReaderFilter)`, `hasNext()`, `next()` (decode → convert to
-  the requested layout in a reused buffer → filters), `readAll()` (continues from the cursor, detaches copies, budget
-  check), `reset()` (false if the reader cannot rewind), `close()` (idempotent, only cross-thread method; `dispose()`
-  once). ⚠ `next()` buffers are reused: copy before the next call. Conversion: BGRA↔RGBA swizzle, GRAY→colour, colour→GRAY
-  BT.601 `(77r+150g+29b+128)>>8`.
+  the requested layout in a reused buffer → filters), `copyTo(dst, since)` (copies the latest frame into `dst` and returns
+  the serial to pass next time; when `dst` holds an earlier frame of the last `HISTORY=16` it writes only the rectangles
+  readers reported through the protected `changed(x, y, w, h)` during `decode()`, at most `MAX_CHANGES=4` per frame, else
+  or when the row copies would cost more than one contiguous copy (`ROW_COST_BYTES=512` per row) the whole frame; a
+  silent reader or a filter chain always copies the whole frame), `readAll()` (continues from the cursor, detaches copies, budget
+  check), `reset()` (false if the reader cannot rewind), `close()` (idempotent, only cross-thread method; a `next()`
+  that raced the close disposes again on the decoding thread and throws `IllegalStateException`
+  (`ERR_IMAGEREADER_CLOSED_DECODING`, or `ERR_IMAGEREADER_CLOSED_LOCATING` when the close landed in `hasMore()`), so every
+  `dispose()` must be idempotent; a reader with frames ahead returns from `close()` only once no `Lookahead` job runs). ⚠ `next()` buffers are reused and read-only for the caller: copy before the next call and never write into them,
+  because the animated readers only rewrite the rows the next frame changes. Conversion (through little-endian int views):
+  BGRA↔RGBA swizzle, GRAY→colour, colour→GRAY BT.601 `(77r+150g+29b+128)>>8`.
 - `ImageData(ByteBuffer[] frames, PixelFormat format, int width, int height, long[] delays, long duration, int repeat)`
   record: one tightly packed plane per frame, `REPEAT_FOREVER=0`, `duration(boolean repeatAware)`; nested
   `Scan(frameCount, delays, duration, repeat)` with `EMPTY` and `of(delays, repeat)`.
 - `ImageMetadata`: normalized fields (`title`, `description`, `authors`, `copyright`, `comments`, `creationTime`,
   `software`, `source`) + `values()` map; fluent setters, `put(key, value)` ignores null/blank/empty; `frozen()` deep
-  snapshot (arrays shared), `EMPTY`; mutating a frozen instance → `UnsupportedOperationException`.
+  snapshot (arrays shared), `EMPTY`; mutating a frozen instance → `UnsupportedOperationException`. The normalized string
+  fields are trimmed and drop C0/C1 control characters (tab and line feed stay), the line and paragraph separators
+  and every bidi control (U+061C, U+200E, U+200F, U+2028..U+202E, U+2066..U+2069); `values()` keeps the raw file strings.
 - `Encoder` (abstract): records `Video(codec, width, height, format, fps, quality, repeat)` (fps 1..1000, quality
   0..100, raw formats only) and `Audio(codec, sampleRate 4 k..384 k, channels 1..8, type, bitrate)`; `DEFAULT_QUALITY=50`;
   final `video(ByteBuffer, long ptsUs)` (exact `frameBytes()`, strictly increasing pts), `audio(ByteBuffer)` (whole
@@ -560,34 +606,85 @@ status queries `ffmpegLoaded`, `ffmpegError` and `vulkanDecode` stay supported. 
 - `BcReader(ByteBuffer)` + `common/dds/DdsHeader`: BC1/BC3/BC7 DX10 DDS texture arrays with an optional `WMTC` delay
   footer; `blocks()`, `next()` → `Block(blocks, delayMs)`. ⚠ Not wired into `CodecsAPI.reader` and no engine accepts
   BC formats (see `TODO.md`).
-- Helpers (`common/`): `Canvas.fill/restore/write` (ARGB `int[]` canvas compositing for animated readers), `Limits`
-  (`MAX_DIM=16_384`, `MAX_PIXELS=1<<26`, `fits(w,h)`), `Tiff.orientation(byte[])`, `Xmp.read(metadata, bytes)`
-  (string-search parser, `MAX_VALUES=64`, `MAX_VALUE_LENGTH=4096`).
+- Helpers (`common/`): `Canvas` (ARGB `int[]` canvas compositing for animated readers: `fill` a clipped rectangle,
+  `save` a clipped rectangle into a packed snapshot grown when needed, `restore` that packed snapshot, `write(canvas, w,
+  h, x, y, rw, rh, ints, bytes)` hands off only the clipped rectangle as little-endian BGRA (full rows as one copy),
+  every other pixel keeps the previous hand-off), `Limits` (`MAX_DIM=16_384`, `MAX_PIXELS=1<<26`, `fits(w,h)`, `MAX_FRAMES=4_096` frames per pass shared by
+  GIF/APNG/WebP, `delay(ms)` the browser floor `≤10 ms → 100 ms` of every multi-frame animation),
+  `Tiff.orientation(byte[])`, `Xmp.read(metadata, bytes)` (string-search parser, `MAX_VALUES=64`, `MAX_VALUE_LENGTH=4096`),
+  `Lookahead<J, R>(depth, Work)` (frames decoded ahead: one static pool of `ThreadTool.baseThreads()` daemon threads
+  `Codec-Lookahead-N`, lent only while idle through a `Semaphore` (a job never queues for a thread), each job at the
+  priority of the thread that offered it; `depth(frameBytes) = min(MAX_DEPTH=4, threads, AHEAD_BYTES=64 MiB / frameBytes)`;
+  `wants()` answers true for the frame due now and for one more ahead only while the depth allows it and a thread is idle,
+  `offer(job)` queues in frame order (the first job runs on the taker), `take()` returns the oldest result or rethrows
+  its `CodecException`/`RuntimeException`, `clear()` cancels the queued jobs, waits for the running ones and hands the
+  dropped jobs back so their scratch is recycled, `close()` is terminal, callable from any thread, and waits the same way;
+  after it `wants()` is false, offers are dropped and `take()` throws `ERR_LOOKAHEAD_CLOSED` (`ERR_LOOKAHEAD_CANCELLED`
+  when the close raced the take). ⚠ A `Work` touches only its job (source slice + scratch), never a reader field that
+  changes; locating, budgets, caps, composition and `changed(...)` stay on the reader thread in frame order).
+  ↪ An animated reader hands off the rectangle the previous disposal changed and the frame rectangle with one
+  `Canvas.write` each (never their bounding box, which two distant rectangles would blow up to the canvas); the first
+  frame of a pass and the first frame after `rewind()` write the whole canvas.
 - Exceptions: `CodecException extends IOException` (sealed, malformed or over budget) permits
   `UnsupportedFormatException` (valid but unsupported).
 
-### 6.2 Readers (`api/codecs/readers`, all `public final ... extends ImageReader`, single-threaded)
+### 6.2 Readers (`api/codecs/readers`, all `public final ... extends ImageReader`, one caller thread; GIF, APNG and animated WebP decode frames ahead through `Lookahead`)
 `decodedFormat()` is BGRA for PNG, GIF, Netpbm and WebP; JPEG yields GRAY for one-component images unless BGRA is
 requested, and SVG yields RGBA when RGBA is requested (everything else is converted by `ImageReader.next()`).
 - `PngReader` (PNG 3rd edition + APNG): constructor `scan()` (frame count/delays/repeat from `acTL`/`fcTL` without CRC),
   `parseUntilFirstFrame()`, skips the default image of an animated stream (an `IDAT` ahead of the first `fcTL`; an
-  `fcTL` ahead of the `IDAT` makes it frame 0), allocates the ARGB canvas. `decode()`
-  collects `IDAT`/`fdAT` until the next `fcTL`/`IEND`, inflates with a reused `Inflater` (expected size gate →
-  `ERR_PNGREADER_INFLATE_OVERSIZE` "Failed to inflate the PNG image data due to size over the expected (N bytes)"),
-  unfilters (None/Sub/Up/Average/Paeth, Adam7), converts depths 1/2/4/8/16 (16 → 8), applies gamma LUT
-  (`gAMA`/`sRGB`/`cICP`, only when it differs from 2.2), optional bKGD flatten (`codecs.png.useBKGDChunk`), APNG
-  dispose (NONE/BACKGROUND/PREVIOUS) and blend (SOURCE/OVER via `DataTool.blendOver`), writes BGRA with `Canvas.write`.
-  CRC mismatch → `CodecException` when `codecs.png.failOnCorruptedData`. Caps: `MAX_ANCILLARY_CHUNKS=64`,
-  `MAX_ANCILLARY_BYTES=4 MiB`, `MAX_TEXT_ENTRIES=256`,
-  `MAX_TEXT_BYTES=4 MiB`; unknown critical chunk → `UnsupportedFormatException`; malformed ancillary chunks are skipped
-  (warn once `ancillaryWarned`). Metadata: every ancillary chunk mapped to `PNG_METAKEY_*`, iTXt `XML:com.adobe.xmp` →
-  `Xmp.read`. ⚠ `fcTL`/`fdAT` sequence numbers are not enforced; no frame-count cap (budget is `readAll`).
+  `fcTL` ahead of the `IDAT` makes it frame 0; the skipped default image is only CRC-checked, never copied or inflated),
+  validates bKGD against the palette. The locator `locate()` (reader thread, stream order) opens each frame with its
+  fcTL (bounds, declared frame count, `Limits.MAX_FRAMES` per pass `ERR_PNGREADER_FRAME_LIMIT`), walks its chunks up to
+  the next fcTL handling the metadata on the way (so `metadata()` may show chunks up to the depth early), sums the
+  `IDAT`/`fdAT` payloads and refuses a frame whose rows cannot inflate from them (deflate never passes 1032:1,
+  `ERR_PNGREADER_FRAME_CORRUPTED` "corrupted data", before any canvas or scratch exists), then allocates the ARGB canvas
+  and its direct buffer on the first frame that carries data (a reader opened for its header costs nothing). The job
+  (`Frame` record + `Scratch` with its own source views, `Inflater`, `CRC32`, stage, rows and frame pixels from the free
+  list) inflates the data chunks straight from views of the source (`Inflater.setInput(ByteBuffer)`, no payload copy, the
+  data CRC checked per chunk as it feeds when `failOnCorruptedData` was set at locate time) into a stage of at most
+  `STAGE_BYTES=256 KiB` that the scanlines are copied from (row-sized inflate calls leave zlib's fast path), refuses
+  more data than the frame needs (`ERR_PNGREADER_INFLATE_OVERSIZE`), unfilters (None/Sub/Up/Average, branchless Paeth, Adam7), converts depths
+  1/2/4/8/16 (dedicated 16-bit writers read the high byte), applies an `int[256]` gamma LUT (`gAMA`/`sRGB`/`cICP`, only
+  when it differs from 2.2), optional bKGD flatten (`codecs.png.useBKGDChunk`). A still image decodes straight into
+  the canvas on the reader thread; APNG frames decode ahead through the final `Lookahead` (depth from 4 bytes per canvas
+  pixel) into packed frame buffers, and `decode()` takes them in order under the `located` monitor (also held by
+  `rewind()` → `lookahead.clear()` and `dispose()` → `lookahead.close()`, then every `Inflater.end()`), then dispose
+  (NONE/BACKGROUND/PREVIOUS, the PREVIOUS snapshot is `Canvas.save` of the frame rectangle) and blend (SOURCE/OVER via
+  `DataTool.blendOver`); the hand-off writes the rectangle the previous disposal changed and the frame rectangle. A
+  frame that fails drops the frames located behind it, as a serial decode ends there. Multi-frame delays go through
+  `Limits.delay`. CRC mismatch → `CodecException` when `codecs.png.failOnCorruptedData`. Caps (every metadata
+  path charged before its work): `MAX_ANCILLARY_CHUNKS=64` and `MAX_ANCILLARY_BYTES=4 MiB` (unknown chunks, sPLT at
+  10/3 of its size, eXIf), `MAX_TEXT_ENTRIES=256` and `MAX_TEXT_BYTES=4 MiB` (tEXt, zTXt, iTXt, XMP; what inflated is
+  charged as soon as it is read, even when it is blank or dropped, a failed inflate spends what it was allowed, a spent
+  budget inflates nothing), only the first iCCP; tRNS and bKGD after the
+  constructor are ignored (the spec puts them before IDAT); unknown critical chunk → `UnsupportedFormatException`;
+  malformed ancillary chunks are skipped (warn once `ancillaryWarned`). Metadata: every ancillary chunk mapped to
+  `PNG_METAKEY_*`, iTXt `XML:com.adobe.xmp` → `Xmp.read`, tIME through `TIME.toLocalDateTime()` (a leap second reads
+  :59). `dispose()` drops the canvas, frame buffer, snapshot, direct buffer, row buffers and stage. ⚠ `fcTL`/`fdAT`
+  sequence numbers are not enforced.
 - `GifReader` (GIF87a/89a): `ScreenDescriptor`, global `ColorTable`, constructor `scan()` (delays, NETSCAPE/ANIMEXTS
   loop → repeat `n+1`, 0 = forever; comments and application extensions → metadata, caps `MAX_METADATA_RECORDS=1_024`,
-  `MAX_METADATA_BYTES=8 MiB`). `hasMore()` walks blocks (`MAX_FRAMES=4_096` per pass); `decode()`: `ImageDescriptor`,
-  local table, sub-blocks, LZW (2..8 bit min code, 12-bit codes, stack 4096, stale-table guard, truncation zero-fills),
-  disposal of the previous frame (2 → background/transparent, 3 → restore), interlace passes, delay `cs*10` with the
-  browser rule `≤10 ms → 100 ms`. Errors are all `CodecException`.
+  `MAX_METADATA_BYTES=8 MiB`). `hasMore()` runs the locator `locate()` for the frame due now and the ones ahead: block
+  walk (`Limits.MAX_FRAMES` per pass, GCE), `ImageDescriptor`, local table, LZW minimum code size and the sub-block chain
+  walked and checked in place (no payload copy), kept in a `Frame` record; a walk error behind located frames waits for
+  the `hasNext()` that reaches it, a frame error travels with its record and throws from its `next()`. The LZW job
+  (`decompress`, static, any thread) reads the codes from a read-only slice of the chain skipping the size bytes, into a
+  `Scratch` (indices + offset/length tables) from the free list (2..8 bit min code, 12-bit codes, the first code after a
+  clear must be a literal so no previous frame's entry is ever read, `ERR_GIFREADER_LZW_FIRST_CODE`): every dictionary
+  string is a run already written to the index scratch, stored as offset and length, so a code is one copy (by hand
+  under `SHORT_RUN=16`, `System.arraycopy` above); the scratch is sized by `min(needed, dataBits / (minCode + 1) * 4096)`
+  and a stream that ends early paints only the indices it decoded (the rest of the frame keeps the canvas, like
+  browsers). Per-pass decode budget: LZW indices ≤ `MAX_PIXELS + 2 × frames × canvas` (`ERR_GIFREADER_DECODE_BUDGET`),
+  charged in `decode()`, because `readAll()` charges canvas bytes and a frame far larger than a tiny canvas would hide its
+  work. A frame ahead that could break the budget or needs more indices than the canvas holds is located again when due,
+  and those wide frames share the one `wide` scratch, so frames ahead never multiply work or memory. The canvas and
+  direct buffer are allocated on the first frame; disposal of the previous frame (2 → background/transparent, 3 → the
+  packed `Canvas.save` snapshot of its rectangle), interlace passes, hand-off of the disposed rectangle and the frame
+  rectangle, delay `Limits.delay(cs * 10)`. The `ahead` deque is also the monitor of the free list and `done` (held by
+  `hasMore()`, the take in `decode()`, `rewind()` and `dispose()`). `rewind()` clears the lookahead and recycles the
+  dropped frames' scratch; `dispose()` closes it and drops the canvas, snapshot, direct buffer and scratch. Errors are
+  all `CodecException`.
 - `NetpbmReader(ByteBuffer, version[, PixelFormat])`: P1..P6 plain/binary bitmap, grey and colour (maxval ≤ 65535 scaled
   to 8 bits) and P7 PAM tuple types `BLACKANDWHITE[_ALPHA]`, `GRAYSCALE[_ALPHA]`, `RGB[_ALPHA]` (others →
   `UnsupportedFormatException`); header caps 4 KiB plain / 64 KiB PAM; one image, no metadata. Nested
@@ -604,17 +701,47 @@ requested, and SVG yields RGBA when RGBA is requested (everything else is conver
   keeps the original value ⚠ do not rotate again), XMP, ICC (assembled from APP2 slices, not applied), comments.
 - `WebPReader`: RIFF chunks `VP8 ` (key frames only), `VP8L`, `VP8X` (+`ANIM`/`ANMF`, `ALPH`, `ICCP`, `EXIF`, `XMP`;
   ids in the nested `WebPReader.FourCC`);
-  `Limits.fits` before allocation, `MAX_FRAMES=4_096` per pass, `MAX_METADATA_BYTES=8 MiB`. Animation: per `ANMF`
-  decode, blend (`DataTool.blendOver`) or copy into the canvas, `Canvas.write`, dispose-to-transparent after writing;
-  ⚠ `ANIM` background colour is never applied and `rewind()` starts transparent. EXIF orientation applied via
-  `DataTool.orient` (VP8X only). `webp/lossless/VP8LosslessDecoder.decode(data, w, h)` (transforms PREDICTOR/COLOR/
-  SUBTRACT_GREEN/COLOR_INDEXING each at most once, as the nested `VP8LosslessDecoder.Transform`; colour cache 1..11
-  bits, meta prefix image, `HuffmanDecoder`/`HuffmanTable` LSB-first with 7-bit lookup building the nested
-  `VP8LosslessDecoder.HuffmanGroup`, `LZ77` distance map, gates `MAX_GROUPS=4_096`, `MIN_GROUP_BITS=20`,
-  `MAX_FILL_PIXELS=1<<24`, `MAX_COPY_LENGTH=4_096`); `webp/lossy/VP8LossyDecoder.decode[ToBgra]` (RFC 6386 key frames:
-  segmentation, `VP8BoolDecoder` with `MAX_PAD_BYTES=16` EOF latch, token partitions, intra prediction, IDCT/WHT, loop
-  filter, `DataTool.yuvToBgra`; `codecs.vp8.brokenTokens` tolerates bad partition sizes); `AlphaDecoder.decode/applyAlpha`
-  (raw or VP8L-compressed alpha, filters none/horizontal/vertical/gradient).
+  `Limits.fits` before allocation, `Limits.MAX_FRAMES` per pass, `MAX_METADATA_BYTES=8 MiB` (an EXIF prefix is only
+  skipped when it lies inside the chunk). The nested `Frame` is both the job and its scratch: `parse()` checks the ANMF
+  header and finds the bitstream and ALPH sub-chunks (a header error travels with the frame), `decode()` runs the VP8L
+  or VP8 bitstream plus ALPH into its reused pixel array (it may be longer than the frame: consume `width * height`,
+  never the length) with its own `VP8LosslessDecoder`, `VP8LossyDecoder` and `AlphaDecoder` instances. A still decodes
+  once on the reader thread into its direct buffer, drops the decode state and replays the same bytes. Animation: the
+  locator finds each `ANMF` in order (frame cap per pass) and offers its `Frame` from the free list to the `Lookahead`
+  (depth from `FRAME_SCRATCH_BYTES=11` per canvas pixel, ALPH always counted), a chunk-walk error behind located frames
+  waits for the `hasMore()` that reaches it; `compose()` takes frames in order, charges their zero-bit fill per pass
+  (`MAX_PASS_FILL_PIXELS = 4 × VP8LosslessDecoder.MAX_FILL_PIXELS` = 64 Mpx, `ERR_WEBPREADER_FILL_BUDGET` "lower the
+  resolution of the animation"), allocates the canvas on the first frame it composes (a refused first frame costs only
+  its own decode), then blend (`DataTool.blendOver`) or copy into the canvas, hand-off of the rectangle the previous
+  disposal cleared and the frame rectangle, dispose-to-transparent after writing, delay `Limits.delay`, and recycles
+  the `Frame`. `rewind()` clears the lookahead and recycles the dropped frames; `dispose()` closes it and drops every
+  reference without walking a collection. ⚠ The VP8 repair latch is shared by the frames decoding at once, so a broken
+  partition may log once per frame in flight. ⚠ `ANIM` background colour is never applied and `rewind()` starts
+  transparent. EXIF orientation (VP8X only) is applied by `handOff`, which scatters each
+  changed rectangle into the delivered buffer with the `DataTool.orient` mapping, so a small frame never re-orients the
+  canvas and a still is oriented once. `FourCC` names print bytes outside printable ASCII as `?`. `dispose()` drops the
+  pixels, decoder, canvas and direct buffers.
+  `webp/lossless/VP8LosslessDecoder` is a reusable instance: `decode(data, w, h, reuse)` returns `reuse` when it holds
+  `w * h` pixels, else an exact fresh array, and `fill()` reports the output pixels the latest decode admitted only
+  through the zero-bit fill allowance (transforms PREDICTOR/COLOR/SUBTRACT_GREEN (SWAR)/COLOR_INDEXING each at most once, as the nested
+  `VP8LosslessDecoder.Transform`, the palette unpacking in place; colour cache 1..11 bits; meta prefix image with the
+  group looked up only when the block changes; one package-private `HuffmanDecoder` instance per decode holding the
+  scratch and `MAX_TABLE_ENTRIES=1<<22`; package-private `HuffmanTable` is libwebp's two-level table (8-bit root,
+  second-level tables, O(n) build) building the nested `VP8LosslessDecoder.HuffmanGroup`; groups no block names are
+  parsed and dropped; `LZ77` distance map, inline fill for distance 1; bounds `MAX_GROUPS=4_096`,
+  `MIN_GROUP_BITS=20`, and the feasibility bound `declared > (bits + 1) × MAX_PIXELS_PER_BIT(410) + fill allowance`
+  counted in output pixels after palette unpacking, public `MAX_FILL_PIXELS=1<<24`); `webp/lossy/VP8LossyDecoder` is a
+  reusable instance, `decode(data, w, h, warned, reuse)` (RFC 6386 key frames, bit-exact with FFmpeg's VP8 decoder:
+  partition 0 floor `mbW × mbH ≤ 4 × p0Sz` before any plane exists (`ERR_VP8_DECODER_PARTITION_0_SMALL`),
+  segmentation, `VP8BoolDecoder` over a `byte[]` with a 64-bit window refilled 7 bytes at a time and the
+  `MAX_PAD_BYTES=16` EOF latch, token partitions, flat per-position probabilities, intra prediction, IDCT/WHT with
+  DC-only shortcuts, loop filter clamped as RFC 6386 `common_adjust` and off at frame level 0, filtered one macroblock
+  row behind decoding and converted to BGRA rows as soon as they are final through a `CLIP` table indexed by the biased
+  `(luma + chroma) >> 8`; planes and per-macroblock state are grown and
+  reused across calls; `codecs.vp8.brokenTokens` tolerates bad partition sizes); `AlphaDecoder` is a reusable instance
+  whose `decode(data, w, h)` returns the first `w * h` bytes of a plane it grows and reuses (raw or VP8L-compressed alpha
+  through its own `VP8LosslessDecoder`, filters none/horizontal/vertical/gradient), `fill()` the zero-bit fill of the
+  latest decode, and static `applyAlpha(argb, alpha, count)`.
 - `svg/SvgReader`: StAX parse (`SvgParser`: external entities disabled, empty resolver for DTDs, every JDK entity,
   depth and attribute limit pinned because Java 24 changed the defaults (`maxElementDepth=0` leaves nesting to
   `MAX_DEPTH`), `MAX_ELEMENTS=100_000`, `MAX_ATTR_CHARS=1_000_000`, `MAX_DOC_CHARS=16_000_000`), `SvgDocument` (viewBox, intrinsic size,
@@ -631,7 +758,8 @@ requested, and SVG yields RGBA when RGBA is requested (everything else is conver
 
 ### 6.3 Chunk and block serialization (`common/png`, `common/gif`): keep whole
 - `PngChunk(int length, int type, byte[] data, int crc)` record: `read(ByteBuffer[, expectedType])`,
-  `read(InputStream)` (cap `MAX_CHUNK_BYTES=256 MiB`), `corrupted()`, `calculateCRC()`, `typeName()`, `isCritical()`,
+  `read(InputStream)` (cap `MAX_CHUNK_BYTES=256 MiB`; both refuse type bytes outside A-Z/a-z,
+  `ERR_PNG_CHUNK_TYPE_BYTES`), `corrupted()`, `calculateCRC()`, `typeName()`, static `typeName(int)`, `isCritical()`,
   `isPublic()`, `isSafeToCopy()`, `crc32(...)`, `create(type, data)`, `write(ByteBuffer)`.
 - Every chunk class (`IHDR`, `PLTE`, `IDAT`, `IEND`, `TRNS`, `GAMA`, `CHRM`, `SRGB`, `ICCP`, `ITXT`, `TEXT`, `ZTXT`,
   `BKGD`, `PHYS`, `SBIT`, `SPLT`, `HIST`, `TIME`, `EXIF`, `CICP`, `MDCV`, `CLLI`, `ACTL`, `FCTL`, `FDAT`) is a record
@@ -687,6 +815,12 @@ requested, and SVG yields RGBA when RGBA is requested (everything else is conver
     reaches segment connections and a segment whose download was cut (server reset or a silent router drop while
     paused) was skipped without any error (watermedia#275). ⚠ No `reconnect_streamed` there: it would restart a
     segment served without ranges at byte 0, so that reconnect resumes only the segments served with ranges.
+    ⚠ watermedia#280: FFmpeg 9.0.2 took the clean end of a reply without a length (chunked, on a persistent HLS/DASH
+    connection) as premature, so `reconnect` asked for the rest 3 times (0 + 1 + 3 s) and the server answered 200
+    from byte 0. Amazon IVS (Twitch, Kick) serves every live segment chunked with `Accept-Ranges` and ignores
+    `Range`: about 4 s lost per 2 s segment, the player buffered every few seconds. Fixed by ac1c6e003f in n9.0.3
+    (upstream 6865eb18f8, missing from n9.1), shipped in the 9.0.3 natives (Binaries `a1c61fd`, core `aa173e80`) and
+    pinned by `FFDecoderTest$SegmentRetries`. Natives without it must not keep this `reconnect`.
     `seg_max_retry=2`: an HLS segment that fails to open is asked for twice more before the demuxer skips it (the
     open of a segment nothing fetched ahead; hls.c asks for the next segment on every read of the current one).
     `request_size` = `YOUTUBE_REQUEST_BYTES` (10 MiB) only when the host is `YOUTUBE_CDN` (`googlevideo.com` and its
@@ -833,7 +967,7 @@ requested, and SVG yields RGBA when RGBA is requested (everything else is conver
   `ServerMediaPlayer` checks nothing. ⚠ Every concrete constructor ends with `arm()` (no gate: it only publishes the
   player to the ticker and backdates the seek cooldown; the before-load refusal lives in `PlayerAPI.mrl`, §5); the
   shared 50 ms `MediaSync` ticker (`TICK_MS=50`, single daemon thread) only ticks armed players.
-- Site lists (owner, 2026-11-17): `static checkSite(URI)` (box `UTILITY: SITE LISTS`, helpers `host`, `listed`,
+- Site lists (owner, 2026-11-17): `static checkSite(URI)` (section `UTILITY: SITE LISTS`, helpers `host`, `listed`,
   `local`) judges a link against `player.blacklist` and `player.whitelist` by the host it was written with, never by
   the hosts a platform, playlist or redirect leads to. Callers: `MRL.doLoad` before `PlatformAPI.fetch` (no request
   reaches a refused site) and the constructor again (the config can change after an MRL resolved), where a refusal
@@ -1069,8 +1203,11 @@ requested, and SVG yields RGBA when RGBA is requested (everything else is conver
      without a draw); `texture()` picks the frame (`frameAt` binary search → `gfx.frame(i)`), ⚠ so the engine's frame
      and `fps()` (`currentDelayMs`) follow only drawn frames.
   3. Streaming (`TxPlayer-Stream` thread): prefetch queue (`PREFETCH_MAX=6`, `PREFETCH_BUDGET_BYTES=64 MiB`, pooled
-     frame-sized direct buffers, `IN_FLIGHT_KEEP=2`), decode permits shared across players (`DECODE_PERMITS =
-     Semaphore(max(2, baseThreads))`), hot `scale`/`lod`, seek by decoding forward from frame 0 (`reader.reset()` or
+     frame-sized direct buffers reused last-in first-out, `IN_FLIGHT_KEEP=2`; `copyFrame` fills an unscaled buffer
+     through `ImageReader.copyTo`, and the `copies` identity map remembers the reader frame each owned buffer holds, so a
+     reused buffer takes only what changed since, cleared when the reader changes), decode permits shared across players (`DECODE_PERMITS =
+     Semaphore(max(2, baseThreads))`; the frames a permitted reader decodes ahead run on the shared `Lookahead` pool of
+     another `baseThreads` threads), hot `scale`/`lod`, seek by decoding forward from frame 0 (`reader.reset()` or
      reopen), frame stepping while paused, BUFFERING refills, repeat by reopening.
 - Locks: `signals` (status writes, triggers, `prepareActive`), `clock` (passive clock pair; order `clock` → `signals`),
   `releaseLock`; `lifecycleSerial` makes stale passes unable to publish status.
@@ -1358,15 +1495,18 @@ requested, and SVG yields RGBA when RGBA is requested (everything else is conver
   `biliBiliCookie` too), the rest of an `X-WaterMedia-Token` line, secret key/values, a bare `token` key of a config
   file (`token = "x"`, `network.token=x`, a quoted value whole; possessive, so a long value never overflows the
   stack) while `?token=` link parameters and compound keys (`nextPageToken`, `token_type`) stay, and `token:x:y`),
-  `sha256(byte[])`, pixels (`yuvToBgra`, `bgraToBuffer`, `blendOver`, `premultiply`, `orient`), scaling (`scalable`,
+  `sha256(byte[])`, pixels (`bgraToBuffer`, `blendOver` with cached 32-bit reciprocals, exact against the integer
+  division, `premultiply`, `orient`), scaling (`scalable`,
   `scaleArea`), `errCode(int)` (takes a `WaterMedia.ERR_*` constant and returns the `"(wm_err:0720) "` prefix of an
   error message, the code padded to four digits and a wider one kept whole; registry in §15). ⚠ A new secret shape
   goes into `redact` only: the loggers and the app's log upload (config copies included) both mask through it.
-- `FFTool`: `Pixels(format, bits)` record + `BGRA`, `pixels(avPixFmt)`, `avPixelFormat(PixelFormat)`, `sampleType(av)`,
+- `FFTool` (`org.watermedia.ffmpeg`, loaded by the isolated loader): `pixels(avPixFmt)` (returns the shared
+  `org.watermedia.internal.ffmpeg.Pixels`), `avPixelFormat(PixelFormat)`, `sampleType(av)`,
   `avSampleFormat(SampleType)`, `error(code)`, `failure(op, code)` → `IOException`, `isNull`, `string`,
   `parseVersion`, `vulkanBindings()`, `bundled()` (natives from Binaries), TLS (`startTLS()` verifies the patched
   `tls_verify`/`ca_file`/`header_origin`/`protocol_opts` options and exports the JVM trust anchors to a PEM;
-  `configureTLS(AVDictionary)` per input). ⚠ Touches JavaCPP classes: call only once natives exist.
+  `configureTLS(AVDictionary)` per input), `join(paths)` for the preload path. ⚠ Touches JavaCPP classes: call only
+  once natives exist, and only from the isolated side.
 - `IOTool`: `os()`, `platform()`, `platformClassifier()` (names the FFmpeg zips), `web(URI)`, `closeQuietly`,
   `readLimited(in, maxBytes, expected, timeoutMs)`, `move` (atomic), `deleteTree`, `makeExecutable`, generations
   (`publishGeneration`, `currentGeneration`), digests (`sha256(Path)`, `requireSha256`, `verifySha256`), resources
@@ -1720,7 +1860,7 @@ System properties: `watermedia.engine`, `watermedia.app` (child JVM flag), `wate
       `StreamablePlatform` 2310-2319, `TikTokPlatform` 2320-2349, `TwitchPlatform` 2350-2379, `TwitterPlatform`
       2380-2389, `VidLiiPlatform` 2390-2399, `WebRequests` 2400-2409, `YouTubePlatform` 2410-2429, `YtDlpPlatform`
       2430-2459.
-  - `api/codecs` 4000-7999 (next 5290): `BcReader` 4000-4009, `CodecsAPI` 4010-4039, `DownscaleFilter` 4040-4049,
+  - `api/codecs` 4000-7999 (next 5300): `BcReader` 4000-4009, `CodecsAPI` 4010-4039, `DownscaleFilter` 4040-4049,
     `Encoder` 4050-4109, `ImageData` 4110-4139, `ImageMetadata` 4140-4149, `ImageReader` 4150-4169; subfolders:
     - `common/dds`: `DdsHeader` 4170-4209.
     - `common/gif`: `ColorTable` 4210-4219, `GraphicExtension` 4220-4229, `ImageDescriptor` 4230-4239,
@@ -1734,6 +1874,7 @@ System properties: `watermedia.engine`, `watermedia.app` (child JVM flag), `wate
       empty since 3.0.4 dropped its byte limit).
     - `encoders`: `AnimationEncoder` 4650-4659, `FFEncoder` 4660-4699, `GifEncoder` 4700-4709, `PngEncoder` 4710-4719,
       `FFTranscoder` 5230-5289 (added later, so its block follows the last one of the range).
+    - `common`: `Lookahead` 5290-5299 (added later, after `FFTranscoder`).
     - `readers`: `GifReader` 4720-4749, `JpegReader` 4750-4869, `NetpbmReader` 4870-4919, `PngReader` 4920-4999,
       `WebPReader` 5000-5039.
     - `readers/svg`: `Path` 5040-5049, `PathParser` 5050-5059, `SvgColor` 5060-5069, `SvgDocument` 5070-5079,
@@ -1784,7 +1925,10 @@ System properties: `watermedia.engine`, `watermedia.app` (child JVM flag), `wate
   `NetworkAPITest.main` (`host`: a dedicated server that starts the file server reports `serverEnabled()` at once).
   `PlatformSmokeTest` is a manual network harness with a `main`, not a JUnit test: it resolves the links it is given
   through `PlatformAPI.fetch` and prints their sources.
-- Test classes by area: codecs `CodecsApiContractTest`, `ImageDataTest`, `ImageMetadataTest`, `MediaTypeSniffTest`,
+- Test classes by area: codecs `CodecsApiContractTest`, `ImageDataTest`, `ImageMetadataTest`, `ImageReaderTest`
+  (`copyTo` of every age in BGRA, RGBA and GRAY across resets, partial and disposal copies, refusals, a close landing
+  in `hasMore()`), `LookaheadTest` (order, failures in place, depth 0 inline, offerer priority, `clear()`/`close()`
+  waiting for running jobs), `MediaTypeSniffTest`,
   `ScanTest`, `PentestTest` (hostile corpus; every refusal must start with the `(wm_err:NNNN)` of the guard its
   fixture targets, and an accepted file must decode or lose only the chunk under attack), `BcReaderTest`,
   `DdsHeaderTest`, PNG/GIF `ChunkContractTest`,
@@ -1794,7 +1938,9 @@ System properties: `watermedia.engine`, `watermedia.app` (child JVM flag), `wate
   requests for any other host, the socket buffer for `udp` and `rtp` alone, RTMP without `timeout`
   and an RTMP input that connects; `IdleConnections`: a segment download reset or left silent in the middle of its
   body while the demuxer is held is asked for again and every frame decodes, the silent one after the real 10 s
-  timeout; `SegmentRetries`: a first segment refused twice still decodes; `Abort`, `EmbeddedAudio`,
+  timeout; `SegmentRetries`: a first segment refused twice still decodes, and TS segments sent chunked on a kept
+  connection with `Accept-Ranges` that ignore `Range` (Amazon IVS) are each asked for once (watermedia#280: 9.0.2
+  asked 4 times); `Abort`, `EmbeddedAudio`,
   `SeparateTracks` (track choice and fallback, plus the video beside a track: every frame decodes while nobody takes
   the sound and its queue stays full, and a track paced at twice its bitrate still feeds the video faster than it
   plays; a seek between two cues of an Opus WebM track lands on its target; an HLS main input whose origin holds the
@@ -1811,7 +1957,9 @@ System properties: `watermedia.engine`, `watermedia.app` (child JVM flag), `wate
   `JpegTest` (progressive fixtures plus the baseline `7.jpg`, also read as extended sequential), `NetpbmTest` (whole
   rasters against the samples read straight from the file), `PngTest`, `WebpTest`, `WebpMalformedTest`, `SvgTest`,
   `AlphaDecoderTest`,
-  `HuffmanTableTest`, `VP8LosslessDecoderTest`, `FFmpegLogRoutingTest` (fragments joined, levels, redaction, 8 threads at once, a broken H.264 decoded on FFmpeg's
+  `HuffmanTableTest`, `VP8LosslessDecoderTest`, `VP8LossyDecoderTest` (SHA-256 pins of every lossy fixture verified
+  against FFmpeg's VP8 decoder, loop filter clamp, frame level 0, partition floor, brokenTokens repair, instance reuse),
+  `FFmpegLogRoutingTest` (fragments joined, levels, redaction, 8 threads at once, a broken H.264 decoded on FFmpeg's
   own threads, and a child JVM that exits while they log with no `hs_err`); network `NetworkServerTest`
   (snapshots and restores `remoteUrl` with the other `network.*` keys; `Port`: a busy port fails before the storage
   exists, a port `remoteUrl` reaches starts, an unreachable, a foreign or an invalid `remoteUrl` fails and gives the
@@ -1910,7 +2058,8 @@ System properties: `watermedia.engine`, `watermedia.app` (child JVM flag), `wate
   `PixelDiff`, `FrameReplay` (frame hashes across two `reset()`), `DdsFixture`, `RecordingBackend` (GPU-less
   `RenderBackend` that records layers, binds, clips, projections and line widths), `MaliciousImages` (pentest corpus
   generator, not a test: its `main` writes the committed corpus, or a folder given as argument, and must reproduce
-  every file byte for byte).
+  every file byte for byte), `Vp8BoolEncoder` (RFC 6386 bool encoder that crafts VP8 key frames for
+  `VP8LossyDecoderTest`).
 - Fixtures: `gif/`, `jpeg/` (`1.jpg` to `6.jpg` progressive, `7.jpg` baseline 4:2:0; +`raw/*.pam` references and a
   `README.md` of provenance), `png/` (+`raw/` with a `README.md` of provenance and
   SHA-256), `webp/{lossless,lossy}` (+`raw/`), `webp/animated`, `netpbm/`, `svg/` (+`png/` renders),

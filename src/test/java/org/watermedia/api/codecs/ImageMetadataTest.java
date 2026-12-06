@@ -14,10 +14,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Verifies {@link ImageMetadata} invariants: the read-only {@code EMPTY} singleton, empty-collection accessors (never
- * {@code null}), and the blank and empty filtering of {@code put()} and the setters, which trim what they keep.
+ * {@code null}), the blank and empty filtering of {@code put()} and the setters, which trim what they keep, and the
+ * control and bidi characters the normalized fields drop.
  */
 @DisplayName("ImageMetadata")
 public class ImageMetadataTest {
+    // BUILT FROM CODE POINTS SO THE SOURCE FILE ITSELF CARRIES NO DIRECTION OVERRIDE
+    private static final char RLO = (char) 0x202E;
+    private static final char PDF = (char) 0x202C;
 
     @Test
     @DisplayName("EMPTY refuses every change and reports itself empty")
@@ -56,5 +60,22 @@ public class ImageMetadataTest {
         assertEquals(List.of("Jane"), md.authors());
         assertEquals("v", md.value("k"));
         assertFalse(md.empty(), "real values make the metadata non-empty");
+    }
+
+    @Test
+    @DisplayName("Normalized fields drop control characters and bidi overrides but keep tabs and line feeds")
+    void controlCharactersAreDropped() {
+        // AN ANSI ESCAPE, A CARRIAGE RETURN, A C1 CONTROL AND A RIGHT-TO-LEFT OVERRIDE AROUND REAL TEXT
+        final ImageMetadata md = new ImageMetadata()
+                .title("\u001B[31mRed\u001B[0m title\r")
+                .author(RLO + "evil" + PDF + " name")
+                .comment("line one\nline\ttwo\u0085");
+        assertEquals("[31mRed[0m title", md.title(), "the escape and carriage return are gone");
+        assertEquals(List.of("evil name"), md.authors(), "the bidi override and its pop are gone");
+        assertEquals(List.of("line one\nline\ttwo"), md.comments(), "line feeds and tabs stay, the C1 control goes");
+        assertNull(new ImageMetadata().title("\u0000\u001B" + RLO).title(), "a value made only of controls is dropped");
+        // DIRECTION MARKS (ARABIC LETTER MARK, LRM, RLM) AND THE LINE AND PARAGRAPH SEPARATORS A LOG WOULD BREAK ON
+        final String marks = "" + (char) 0x061C + (char) 0x200E + (char) 0x200F + (char) 0x2028 + (char) 0x2029;
+        assertEquals("ab", new ImageMetadata().description("a" + marks + "b").description(), "direction marks and separators are gone");
     }
 }

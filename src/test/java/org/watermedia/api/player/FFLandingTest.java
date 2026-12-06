@@ -66,9 +66,7 @@ public class FFLandingTest {
 
     private boolean cache; // THE PROCESS-WIDE CACHE SWITCH AS THE CASE FOUND IT
 
-    // ==========================================================================
     // INTERNAL API
-    // ==========================================================================
 
     @BeforeAll
     static void boot() {
@@ -161,9 +159,7 @@ public class FFLandingTest {
         }
     }
 
-    // ==========================================================================
     // UTILITY
-    // ==========================================================================
 
     private static MRL resolve(final URI uri) {
         final MRL mrl = PlayerAPI.mrl(uri);

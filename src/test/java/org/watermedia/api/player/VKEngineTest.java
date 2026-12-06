@@ -153,9 +153,7 @@ public class VKEngineTest {
     private static VkPhysicalDeviceVulkan13Features vulkan13Enabled;
     private static boolean decoding, shareable, filters;
 
-    // ==========================================================================
     // INTERNAL API
-    // ==========================================================================
 
     @BeforeAll
     static void open() {
@@ -367,9 +365,7 @@ public class VKEngineTest {
         assertTrue(errors.isEmpty(), "Vulkan validation errors: " + errors);
     }
 
-    // ==========================================================================
     // UTILITY
-    // ==========================================================================
 
     // A DEVICE ON THE SUITE'S GPU THAT LENDS FFMPEG NO QUEUE: THE SUITE'S FEATURE CHAIN AND EXTENSIONS PLUS THE EXTERNAL ONES, BUT ONLY THE
     // RENDER QUEUE, SO AN ENGINE ON IT DECODES ON A TWIN AND IMPORTS EVERY DECODED IMAGE
@@ -439,9 +435,7 @@ public class VKEngineTest {
         if (result != VK_SUCCESS) throw new IllegalStateException(op + " failed (VkResult " + result + ")");
     }
 
-    // ==========================================================================
     // NESTED TYPES
-    // ==========================================================================
 
     // THE SUITE'S DEVICE AS ITS RENDERER LENDS IT: DEVICE OFFERS EVERY FEATURE IT HAS, FALLBACK HIDES THE YCBCR SAMPLER AND HOST
     // IMPORT SO EVERY FRAME TAKES THE COMPUTE SHADER AND STAGING COPIES
@@ -572,9 +566,7 @@ public class VKEngineTest {
         @Override public void retire(final Runnable destroy) { this.retired.add(destroy); }
         @Override public DeviceInfo deviceInfo() { return this.info; }
 
-        // ======================================================================
         // INTERNAL API
-        // ======================================================================
 
         // SAMPLES THE VIEW WITH THE READBACK PIPELINE INTO A HOST-VISIBLE BUFFER AND RETURNS ITS RGBA BYTES
         ByteBuffer readback(final long view, final int width, final int height) {

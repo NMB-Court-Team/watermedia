@@ -1,45 +1,57 @@
 package org.watermedia.api.codecs.readers;
 
+import com.sun.management.ThreadMXBean;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
+import org.watermedia.api.codecs.CodecException;
 import org.watermedia.api.codecs.CodecsAPI;
 import org.watermedia.api.codecs.ImageData;
 import org.watermedia.api.codecs.ImageMetadata;
 import org.watermedia.api.codecs.ImageReader;
+import org.watermedia.api.codecs.common.Limits;
 import org.watermedia.test.support.Fixtures;
 import org.watermedia.test.support.FrameReplay;
 import org.watermedia.test.support.PamImage;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.DynamicTest.dynamicTest;
 
 /**
  * Verifies the GIF decoder: the three bundled animations (scanned shape, tightly packed frames and byte-identical
- * reset() replays with stable metadata), plus hand-built streams for clipping and off-canvas disposal, stray bytes,
- * still images, delays, loop counts and the metadata records with their cap.
+ * reset() replays with stable metadata), plus hand-built streams for clipping, off-canvas disposal, frames that end
+ * early, partial hand-offs, stray bytes,
+ * still images, delays, loop counts and the metadata records with their cap, and the frames decoded ahead (same frames
+ * through next() and readAll(), errors in place, a racing close() and the decode budget).
  */
 @DisplayName("GIF decoder")
 public class GifTest {
 
-    // ==========================================================================
     // NESTED TYPES
-    // ==========================================================================
     @Nested
     @DisplayName("Fixture files")
     class Corpus {
@@ -90,6 +102,39 @@ public class GifTest {
                 assertEquals(3, image.frames().length, "disposal " + disposal);
                 assertArrayEquals(PamImage.argb(image, 0), PamImage.argb(image, 2), "disposal " + disposal);
             }
+        }
+
+        @Test
+        @DisplayName("A frame whose LZW data ends early paints only the pixels it decoded, like browsers")
+        void truncatedFrameKeepsCanvas() throws IOException {
+            // A RED 2x2 FRAME, THEN A 2x2 FRAME WHOSE DATA STOPS AFTER ONE BLACK PIXEL: THE OTHER THREE KEEP THE RED
+            final ImageData image = CodecsAPI.decode(new Gif(2, 2).gce(5, 0).frame(0, 0, 2, 2).frame(0, 0, 2, 2, 0, 1).bytes());
+            assertEquals(2, image.frames().length);
+            assertArrayEquals(new int[] { 0xFF000000, 0xFFFF0000, 0xFFFF0000, 0xFFFF0000 }, PamImage.argb(image, 1));
+        }
+
+        @Test
+        @DisplayName("Frames that change a few rows hand off the same canvas a full repaint would")
+        void partialFramesMatchFullCanvas() throws IOException {
+            // DISPOSALS 2 AND 3 TOUCH ROWS OUTSIDE THE NEXT FRAME, SO THE ROWS HANDED OFF MUST INCLUDE THEIRS
+            final byte[] gif = new Gif(4, 6).frame(0, 0, 4, 6)
+                    .gce(5, 2).frame(1, 1, 2, 1, 1, 2)
+                    .gce(5, 3).frame(0, 4, 4, 1, 0, 4)
+                    .gce(5, 0).frame(3, 0, 1, 1, 0, 1)
+                    .bytes();
+            final ImageData image = CodecsAPI.decode(gif);
+            final int red = 0xFFFF0000;
+            final int black = 0xFF000000;
+            final int[] third = new int[24];
+            Arrays.fill(third, red);
+            third[5] = black; // DISPOSAL 2 OF THE SECOND FRAME CLEARED (1,1) AND (2,1) TO THE BLACK BACKGROUND
+            third[6] = black;
+            for (int x = 0; x < 4; x++) third[16 + x] = black;
+            assertArrayEquals(third, PamImage.argb(image, 2), "the third frame paints row 4 over the disposed second frame");
+            final int[] fourth = third.clone();
+            for (int x = 0; x < 4; x++) fourth[16 + x] = red; // DISPOSAL 3 RESTORED ROW 4
+            fourth[3] = black;
+            assertArrayEquals(fourth, PamImage.argb(image, 3), "the fourth frame sees row 4 restored by disposal 3");
         }
     }
 
@@ -205,6 +250,168 @@ public class GifTest {
         }
     }
 
+    @Nested
+    @DisplayName("Frames decoded ahead")
+    class Ahead {
+
+        @Test
+        @DisplayName("next() and readAll() after a reset() in the middle of a pass deliver the same frames")
+        void nextMatchesReadAllAfterReset() throws IOException {
+            try (final ImageReader reader = CodecsAPI.reader(ByteBuffer.wrap(Fixtures.readAll(Fixtures.GIF_DIR.resolve("2.gif"))))) {
+                final List<byte[]> streamed = new ArrayList<>();
+                while (reader.hasNext()) streamed.add(sha(reader.next()));
+                assertTrue(reader.reset(), "the GIF reader rewinds");
+                // THE RESET LANDS WHILE THE FRAMES AFTER THE ELEVENTH DECODE AHEAD: THEY ARE DROPPED AND THE PASS STARTS OVER
+                for (int i = 0; i < 11; i++) assertArrayEquals(streamed.get(i), sha(reader.next()), "frame " + i + " before the reset");
+                assertTrue(reader.reset(), "the GIF reader rewinds in the middle of a pass");
+                final ImageData all = reader.readAll();
+                assertEquals(streamed.size(), all.frames().length, "frames of readAll()");
+                for (int i = 0; i < streamed.size(); i++) assertArrayEquals(streamed.get(i), sha(all.frames()[i]), "frame " + i + " of readAll()");
+            }
+        }
+
+        @Test
+        @DisplayName("A third frame that fails to locate or decode ahead still delivers the first two and throws its own error at the third next()")
+        void frameErrorsSurfaceInPlace() throws IOException {
+            // MINIMUM CODE SIZE 9, THEN A FIRST CODE OF 6 THAT NAMES THE FIRST ENTRY A 2-BIT DICTIONARY WOULD ADD
+            final int[] badMinCode = { 0x2C, 0, 0, 0, 0, 2, 0, 2, 0, 0, 9, 1, 0, 0 };
+            final int[] badFirstCode = { 0x2C, 0, 0, 0, 0, 2, 0, 2, 0, 0, 2, 1, 6, 0 };
+            final Map<String, int[]> cases = Map.of(
+                    "(wm_err:4725) Failed to read the LZW minimum code size due to invalid value: 9", badMinCode,
+                    "(wm_err:4726) Failed to decode LZW data due to first code referencing an undefined entry: 6", badFirstCode);
+            for (final Map.Entry<String, int[]> broken: cases.entrySet()) {
+                final byte[] gif = new Gif(2, 2).frame(0, 0, 2, 2).frame(0, 0, 2, 2).raw(broken.getValue()).frame(0, 0, 2, 2).frame(0, 0, 2, 2).bytes();
+                try (final ImageReader reader = CodecsAPI.reader(ByteBuffer.wrap(gif))) {
+                    for (int i = 0; i < 2; i++) {
+                        assertTrue(reader.hasNext(), "frame " + i + " is there");
+                        assertEquals(0xFFFF0000, reader.next().duplicate().order(ByteOrder.LITTLE_ENDIAN).getInt(0), "frame " + i + " is red");
+                    }
+                    assertTrue(reader.hasNext(), "the broken frame is there");
+                    assertEquals(broken.getKey(), assertThrows(CodecException.class, reader::next).getMessage());
+                }
+            }
+        }
+
+        @Test
+        @DisplayName("A broken block walk or the frame cap found ahead throws from the hasNext() that reaches it")
+        void walkErrorsSurfaceInPlace() throws IOException {
+            // A GRAPHIC CONTROL EXTENSION DECLARING BLOCK SIZE 5 IN FRONT OF THE THIRD FRAME
+            final byte[] gce = new Gif(2, 2).frame(0, 0, 2, 2).frame(0, 0, 2, 2).raw(0x21, 0xF9, 5, 0, 0, 0, 0, 0, 0).frame(0, 0, 2, 2).bytes();
+            try (final ImageReader reader = CodecsAPI.reader(ByteBuffer.wrap(gce))) {
+                for (int i = 0; i < 2; i++) {
+                    assertTrue(reader.hasNext(), "frame " + i + " is there");
+                    reader.next();
+                }
+                assertEquals("(wm_err:4221) Failed to read the GIF graphic control extension due to invalid block size: 5 (expected 4)",
+                        assertThrows(CodecException.class, reader::hasNext).getMessage());
+            }
+
+            final Gif frames = new Gif(1, 1);
+            for (int i = 0; i <= Limits.MAX_FRAMES; i++) frames.frame(0, 0, 1, 1);
+            try (final ImageReader reader = CodecsAPI.reader(ByteBuffer.wrap(frames.bytes()))) {
+                int delivered = 0;
+                for (; delivered < Limits.MAX_FRAMES; delivered++) {
+                    assertTrue(reader.hasNext(), "frame " + delivered + " is there");
+                    reader.next();
+                }
+                assertEquals("(wm_err:4721) Failed to read GIF due to frame count over the limit: 4097 (max 4096)",
+                        assertThrows(CodecException.class, reader::hasNext).getMessage());
+            }
+        }
+
+        @Test
+        @DisplayName("close() from another thread while frames decode ahead ends the reading loop with an IllegalStateException at most")
+        void closeWhileDecodingAhead() throws Exception {
+            final byte[] gif = Fixtures.readAll(Fixtures.GIF_DIR.resolve("3.gif"));
+            final Random random = new Random(7);
+            for (int round = 0; round < 300; round++) {
+                final ImageReader reader = CodecsAPI.reader(ByteBuffer.wrap(gif));
+                final AtomicReference<Throwable> failure = new AtomicReference<>();
+                final Thread loop = new Thread(() -> {
+                    try {
+                        while (reader.hasNext()) reader.next();
+                    } catch (final Throwable t) {
+                        failure.set(t);
+                    }
+                }, "GifTest-close-race");
+                loop.start();
+                // A PASS TAKES TENS OF MILLISECONDS, SO THE CLOSE LANDS WHILE FRAMES ARE BEING LOCATED, DECODED AND COMPOSED
+                final long end = System.nanoTime() + random.nextInt(3_000_000);
+                while (System.nanoTime() < end) Thread.onSpinWait();
+                reader.close();
+                loop.join();
+                final int at = round;
+                final Throwable t = failure.get();
+                assertTrue(t == null || t instanceof IllegalStateException, () -> "round " + at + " ended with " + t);
+            }
+        }
+
+        @Test
+        @DisplayName("A frame that could break the decode budget never decodes ahead")
+        void budgetBoundsTheLookahead() throws IOException {
+            // TWO FRAMES OF 2^26 INDICES ON A 1x8192 SCREEN AND THE SECOND BREAKS THE BUDGET: DECODED AHEAD, IT WOULD COST A
+            // SECOND 64 MiB SCRATCH ON A SHARED THREAD INSTEAD OF REUSING THE FIRST FRAME'S
+            final byte[] gif = Fixtures.readAll(Fixtures.PENTEST_DIR.resolve("gif/lzw-run-overhang.gif"));
+            final Map<Long, Long> before = allocated();
+            try (final ImageReader reader = CodecsAPI.reader(ByteBuffer.wrap(gif))) {
+                assertEquals("(wm_err:4731) Failed to read the GIF frame due to frames far larger than the canvas: 134217728 indices over 2 frames on a 1x8192 canvas",
+                        assertThrows(CodecException.class, reader::readAll).getMessage());
+            }
+            long allocated = 0L;
+            for (final Map.Entry<Long, Long> thread: allocated().entrySet()) allocated += thread.getValue() - before.getOrDefault(thread.getKey(), 0L);
+            final long total = allocated;
+            assertTrue(total < 96L << 20, () -> "the refused pass allocated " + (total >> 20) + " MiB over every thread, a frame decoded past the budget ahead");
+        }
+
+        @Test
+        @DisplayName("Frames wider than the canvas never decode ahead and share one scratch, as in a serial decode")
+        void wideFramesShareOneScratch() throws IOException {
+            // 40 FRAMES OF 65535x256 ON A 256x256 SCREEN: A CLEAR, AN END CODE AND 1785 PADDING BYTES ADMIT A 16 MiB SCRATCH EACH.
+            // DECODED AHEAD, EVERY FRAME IN FLIGHT WOULD GROW ITS OWN
+            final Gif gif = new Gif(256, 256);
+            for (int i = 0; i < 40; i++) {
+                gif.raw(0x2C, 0, 0, 0, 0, 0xFF, 0xFF, 0, 1, 0, 2, 255, 0x2C);
+                for (int b = 1; b < 255; b++) gif.raw(0);
+                for (int block = 0; block < 6; block++) {
+                    gif.raw(255);
+                    for (int b = 0; b < 255; b++) gif.raw(0);
+                }
+                gif.raw(0);
+            }
+            final byte[] bytes = gif.bytes();
+            final Map<Long, Long> before = allocated();
+            try (final ImageReader reader = CodecsAPI.reader(ByteBuffer.wrap(bytes))) {
+                assertEquals(40, reader.readAll().frames().length, "every frame decodes");
+            }
+            long allocated = 0L;
+            for (final Map.Entry<Long, Long> thread: allocated().entrySet()) allocated += thread.getValue() - before.getOrDefault(thread.getKey(), 0L);
+            final long total = allocated;
+            // ONE 16 MiB SCRATCH PLUS THE 40 FRAMES readAll() KEEPS (256 KiB EACH)
+            assertTrue(total < 40L << 20, () -> "the pass allocated " + (total >> 20) + " MiB over every thread, wide frames grew more than one scratch");
+        }
+
+        // SHA-256 OF A FRAME, SO KEEPING A WHOLE PASS COSTS NO FRAME COPIES
+        private static byte[] sha(final ByteBuffer frame) {
+            try {
+                final MessageDigest sha = MessageDigest.getInstance("SHA-256");
+                sha.update(frame.duplicate());
+                return sha.digest();
+            } catch (final NoSuchAlgorithmException e) {
+                throw new IllegalStateException("SHA-256 is unavailable", e);
+            }
+        }
+
+        // HEAP BYTES EACH LIVE THREAD ALLOCATED SO FAR, BY THREAD ID: THE SHARED CODEC THREADS COUNT TOO
+        private static Map<Long, Long> allocated() {
+            final ThreadMXBean threads = (ThreadMXBean) ManagementFactory.getThreadMXBean();
+            final long[] ids = threads.getAllThreadIds();
+            final long[] bytes = threads.getThreadAllocatedBytes(ids);
+            final Map<Long, Long> out = new HashMap<>();
+            for (int i = 0; i < ids.length; i++) if (bytes[i] >= 0) out.put(ids[i], bytes[i]);
+            return out;
+        }
+    }
+
     // BUILDS GIF89a STREAMS WITH A TWO-COLOUR GLOBAL PALETTE (BLACK, RED) WHOSE FRAMES ARE ALL INDEX 1
     private static final class Gif {
         private final ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -241,15 +448,20 @@ public class GifTest {
             return this;
         }
 
-        // A CLEAR CODE BEFORE EVERY 3-BIT LITERAL KEEPS THE LZW CODE SIZE FIXED; END OF INFORMATION CLOSES THE DATA
         Gif frame(final int left, final int top, final int width, final int height) {
+            return this.frame(left, top, width, height, 1, width * height);
+        }
+
+        // A CLEAR CODE BEFORE EVERY 3-BIT LITERAL KEEPS THE LZW CODE SIZE FIXED. END OF INFORMATION CLOSES THE DATA AFTER
+        // painted PIXELS OF THE PALETTE INDEX, SO A COUNT BELOW THE FRAME AREA IS A STREAM THAT ENDS EARLY
+        Gif frame(final int left, final int top, final int width, final int height, final int index, final int painted) {
             this.raw(0x2C, left & 0xFF, left >> 8, top & 0xFF, top >> 8, width & 0xFF, width >> 8, height & 0xFF, height >> 8, 0, 2);
             final ByteArrayOutputStream lzw = new ByteArrayOutputStream();
-            final int codes = width * height * 2 + 1;
+            final int codes = painted * 2 + 1;
             long acc = 0L;
             int bits = 0;
             for (int i = 0; i < codes; i++) {
-                acc |= (long) (i == codes - 1 ? 5 : (i & 1) == 0 ? 4 : 1) << bits;
+                acc |= (long) (i == codes - 1 ? 5 : (i & 1) == 0 ? 4 : index) << bits;
                 bits += 3;
                 while (bits >= 8) {
                     lzw.write((int) acc & 0xFF);

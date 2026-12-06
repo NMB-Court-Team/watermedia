@@ -7,11 +7,9 @@ import org.watermedia.tools.DataTool;
 import java.util.Locale;
 import java.util.Map;
 
-/**
- * Parses SVG/CSS colours ({@code #rgb[a]}, {@code #rrggbb[aa]}, {@code rgb[a]()}, {@code hsl[a]()}, named colours,
- * {@code transparent}, {@code currentColor}) into {@code 0xAARRGGBB}, returned as an unsigned {@code long} so the
- * negative {@link #INVALID} cannot collide with a colour: every 32-bit pattern is a legal ARGB value.
- */
+// PARSES SVG/CSS COLORS (#rgb[a], #rrggbb[aa], rgb[a](), hsl[a](), NAMED COLORS, transparent, currentColor) INTO
+// 0xAARRGGBB, RETURNED AS AN UNSIGNED long SO THE NEGATIVE INVALID CANNOT COLLIDE WITH A COLOR: EVERY 32-BIT PATTERN IS
+// A LEGAL ARGB VALUE
 final class SvgColor {
     // SENTINEL RETURNED FOR AN UNPARSEABLE COLOUR TOKEN: NEGATIVE, SO IT CANNOT COLLIDE WITH ANY
     // PACKED ARGB VALUE (e.g. rgba(0,0,1,0) == 0x00000001 IS A REAL, FULLY TRANSPARENT COLOUR)
@@ -67,9 +65,7 @@ final class SvgColor {
 
     private SvgColor() {}
 
-    // ==========================================================================
     // INTERNAL API
-    // ==========================================================================
     // PARSES A COLOUR; RETURNS currentColor FOR "currentColor", INVALID WHEN UNRECOGNISED.
     // VALID RESULTS ARE UNSIGNED 32-BIT ARGB: CALLERS CHECK AGAINST INVALID THEN CAST TO int
     static long parse(final String raw, final int currentColor) {
@@ -89,9 +85,7 @@ final class SvgColor {
         return named != null ? named & 0xFFFFFFFFL : INVALID;
     }
 
-    // ==========================================================================
     // UTILITY
-    // ==========================================================================
     private static long parseHex(final String s) {
         final String h = s.substring(1);
         try {

@@ -45,9 +45,7 @@ public final class FrameQueue implements FrameSource {
         }
     }
 
-    // ==========================================================================
     // WRITER SIDE (DECODE THREAD)
-    // ==========================================================================
     /**
      * Returns the next writable slot, blocking while the queue is full (intentional backpressure), or null when the
      * queue was aborted or the wait was interrupted. The writer moves the decoded frame in with
@@ -79,9 +77,7 @@ public final class FrameQueue implements FrameSource {
         }
     }
 
-    // ==========================================================================
     // READER SIDE (RENDER OR CALLER THREAD)
-    // ==========================================================================
     /** Returns the oldest frame without consuming it, or null at once when the queue is empty or aborted. */
     @Override
     public Slot peek() {
@@ -111,9 +107,7 @@ public final class FrameQueue implements FrameSource {
         }
     }
 
-    // ==========================================================================
     // CONTROL
-    // ==========================================================================
     /** Frames available for reading. */
     @Override
     public int remaining() {
@@ -164,7 +158,6 @@ public final class FrameQueue implements FrameSource {
         for (int i = 0; i < this.capacity; i++) this.queue[i].destroy();
     }
 
-    // ==========================================================================
     // NESTED TYPES
     // ==========================================================================
     /**

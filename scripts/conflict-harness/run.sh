@@ -13,8 +13,8 @@ JAVA_HOME=${JAVA_HOME:-/c/Program Files/Java/jdk-21.0.10}
 export PATH="$JAVA_HOME/bin:$PATH"
 H=${HARNESS_DIR:-/tmp/wm-conflict-harness}
 FOREIGN=${FOREIGN:-1}
-VERSION=${VERSION:-3.0.4}
-BINARIES_VERSION=${BINARIES_VERSION:-3.0.3}
+VERSION=${VERSION:-3.0.5}
+BINARIES_VERSION=${BINARIES_VERSION:-3.0.4}
 PLATFORM=${PLATFORM:-windows-x86_64}
 rm -rf "$H"
 mkdir -p "$H/foreign" "$H/app" "$H/run" "$H/downloads"

@@ -1,7 +1,25 @@
+import com.sun.source.tree.ClassTree
+import com.sun.source.tree.CompilationUnitTree
+import com.sun.source.tree.MethodTree
+import com.sun.source.tree.Tree
+import com.sun.source.tree.VariableTree
+import com.sun.source.util.DocTrees
+import com.sun.source.util.JavacTask
+import com.sun.source.util.TreePath
+import com.sun.source.util.TreePathScanner
 import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
 import me.modmuss50.mpp.platforms.curseforge.AdditionalFileOptions
 
+import javax.lang.model.element.Modifier
+import javax.tools.ToolProvider
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.nio.charset.StandardCharsets
+import java.nio.file.Path
 import java.security.MessageDigest
+import java.time.Duration
 import java.util.jar.JarEntry
 import java.util.jar.JarFile
 import java.util.jar.JarOutputStream
@@ -269,38 +287,166 @@ apply from: 'gradle/common.gradle'
 tasks.named('build') { dependsOn gradle.includedBuild('binaries').task(':build') }
 check.dependsOn tasks.named('compileToolsJava')
 
+// ==== DISCORD ANNOUNCEMENT ====
+// THE RELEASE WORKFLOW ANNOUNCES A TAG ONCE BOTH STORES SHOW IT, NEXT TO THE LATEST BINARIES RELEASE. A CURSEFORGE FILE ID
+// ONLY COMES BACK FROM ITS UPLOAD, SO EACH REPOSITORY KEEPS IT AS THE curseforge.json ASSET OF ITS GITHUB RELEASE
+def announceVersion = project.version.toString()
+def announceChangelog = file('CHANGELOG.md').readLines('UTF-8').takeWhile { !it.isEmpty() }.drop(1).join('\n')
+def announceRoles = discord_roles.toString().tokenize(',')*.trim()
+def announceMinimum = binariesversions.toString().tokenize(',')*.trim().last()
+def announceRepositories = [github.toString(), binaries_github.toString()]
+def discordWebhook = providers.environmentVariable('DISCORD_WEBHOOK')
+def githubToken = providers.environmentVariable('GITHUB_TOKEN')
+tasks.register('announceDiscord') {
+    group = 'publishing'
+    description = 'Posts the release on Discord with its store links and the latest Binaries release'
+    doLast {
+        if (!discordWebhook.present) throw new GradleException('Missing DISCORD_WEBHOOK')
+        def agent = "${announceRepositories[0]}/$announceVersion".toString()
+        def client = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).build()
+        def json = { String uri ->
+            def request = HttpRequest.newBuilder(URI.create(uri)).header('User-Agent', agent).timeout(Duration.ofMinutes(1))
+            // THE TOKEN ONLY LIFTS THE RATE LIMIT OF THE GITHUB API, THE RELEASE ASSETS ARE PUBLIC
+            if (githubToken.present && uri.startsWith('https://api.github.com/')) request.header('Authorization', "Bearer ${githubToken.get()}")
+            def response = client.send(request.build(), HttpResponse.BodyHandlers.ofString())
+            if (response.statusCode() >= 300) throw new GradleException("$uri answered ${response.statusCode()}")
+            new JsonSlurper().parseText(response.body())
+        }
+        def fileId = { Map release ->
+            def asset = release.assets.find { it.name == 'curseforge.json' }
+            if (asset == null) throw new GradleException("The release $release.html_url has no curseforge.json")
+            json(asset.browser_download_url).fileId
+        }
+        def core = json("https://api.github.com/repos/${announceRepositories[0]}/releases/tags/$announceVersion")
+        def binaries = json("https://api.github.com/repos/${announceRepositories[1]}/releases/latest")
+        String binariesVersion = binaries.tag_name
+
+        // THE LATEST BINARIES MUST BE ONE THIS RELEASE ACCEPTS, SO A BINARIES SHIPPED WITH IT IS TAGGED FIRST
+        def parts = [binariesVersion, announceMinimum].collect { it.tokenize('.')*.toInteger() }
+        def order = parts.transpose().collect { it[0] <=> it[1] }.find { it != 0 } ?: parts[0].size() <=> parts[1].size()
+        if (order < 0) throw new GradleException("The latest Binaries $binariesVersion is below the $announceMinimum this release requires: release Binaries first, then announce again")
+
+        // JITPACK SERVES github.com/OWNER/NAME AS com.github.owner:NAME, AND EACH MODRINTH SLUG IS ITS REPOSITORY NAME
+        def names = announceRepositories.collect { it.tokenize('/')[1] }
+        def maven = announceRepositories.collect { "com.github.${it.tokenize('/')[0].toLowerCase(Locale.ROOT)}:${it.tokenize('/')[1]}" }
+        def files = [fileId(core), fileId(binaries)]
+        def versions = [announceVersion, binariesVersion]
+        // A BINARIES LEFT AT AN OLDER VERSION IS ONLY LINKED, ITS CHANGELOG SHIPPED BEFORE
+        String binariesChangelog = binariesVersion == announceVersion ? (binaries.body ?: '').replace('\r\n', '\n').readLines().drop(1).join('\n') : null
+        def lines = ["# 📦 RELEASE $announceVersion || ${announceRoles.collect { "<@&$it>" }.join(' and ')}", '',
+                     '## <:curseforge:1184554976534601758> CURSEFORGE',
+                     "- [WaterMedia: Multimedia API](https://mods.cf/f/${files[0]})",
+                     "- [WaterMedia: Binaries](https://mods.cf/f/${files[1]})",
+                     '## <:modrinth:1184404987300827207> MODRINTH',
+                     "- [WaterMedia: Multimedia API](https://modrinth.com/mod/${names[0]}/version/${versions[0]})",
+                     "- [WaterMedia: Binaries](https://modrinth.com/mod/${names[1]}/version/${versions[1]})",
+                     '## 🚀 JITPACK MAVEN',
+                     "- WATERMEDIA: ``implementation '${maven[0]}:${versions[0]}'``",
+                     "- BINARIES: ``implementation '${maven[1]}:${versions[1]}'``",
+                     '', '# 🗒️  CHANGELOG', '### WATERMEDIA', announceChangelog]
+        if (binariesChangelog != null) lines += ['### BINARIES', binariesChangelog]
+
+        // DISCORD REFUSES A MESSAGE PAST 2000 CHARACTERS, SO THE ANNOUNCEMENT GOES IN AS MANY AS IT NEEDS, CUT BETWEEN LINES AND
+        // NEVER BETWEEN AN ENTRY AND ITS INDENTED SUB-ENTRIES
+        List<String> items = []
+        for (final String line: lines.join('\n').readLines()) {
+            if (line.startsWith('  ') && items) items[-1] += '\n' + line
+            else items << line
+        }
+        List<String> messages = ['']
+        for (final String item: items) {
+            if (messages[-1] && messages[-1].length() + 1 + item.length() > 2_000) messages << item
+            else messages[-1] = messages[-1] ? messages[-1] + '\n' + item : item
+        }
+
+        // FLAG 4 DROPS THE LINK PREVIEWS, AND ONLY THE FIRST MESSAGE PINGS THE ANNOUNCED ROLES
+        messages.eachWithIndex { String text, int index ->
+            def payload = JsonOutput.toJson([content: text, flags: 4, allowed_mentions: [parse: [], roles: index == 0 ? announceRoles : []]])
+            def post = HttpRequest.newBuilder(URI.create(discordWebhook.get() + '?wait=true'))
+                    .header('Content-Type', 'application/json')
+                    .header('User-Agent', agent)
+                    .timeout(Duration.ofMinutes(1))
+                    .POST(HttpRequest.BodyPublishers.ofString(payload))
+            def response = client.send(post.build(), HttpResponse.BodyHandlers.ofString())
+            if (response.statusCode() >= 300) throw new GradleException("Discord refused part ${index + 1} of ${messages.size()} of the announcement with ${response.statusCode()}: ${response.body().take(500)}")
+            logger.lifecycle("Announced $announceVersion on Discord, part ${index + 1} of ${messages.size()} as message ${new JsonSlurper().parseText(response.body()).id}")
+        }
+    }
+}
+
 // ==== MAINTENANCE ====
-// LISTS PUBLIC METHODS WITHOUT JAVADOC IN THE PUBLIC API PACKAGES OF gradle.properties, SKIPPING OVERRIDES.
-def inventorySources = sourceSets.main.java
+// CHECKS EVERY JAVA SOURCE WITH THE JAVAC PARSER: NO JAVADOC ON PRIVATE OR PACKAGE-PRIVATE DECLARATIONS, NONE WITHOUT
+// A DESCRIPTION, AND ONE ON EACH PUBLIC METHOD OF THE public_packages THAT OVERRIDES NOTHING
+def inventorySources = files(['src', 'binaries/src', 'binaries/tools', 'modloaders/src'].collect { fileTree(dir: it, include: '**/*.java') })
 def inventoryRoot = layout.projectDirectory.asFile.toPath()
 def inventoryPackages = public_packages.split(',')*.trim() as Set
 tasks.register('javadocInventory') {
     group = 'documentation'
-    description = 'Lists public methods without local Javadoc in public API packages, excluding overrides'
+    description = 'Lists Javadoc on private or package-private declarations, Javadoc without a description and public API methods without Javadoc'
     doLast {
-        def declaration = ~/^\s*public\s+(?:(?:static|final|synchronized|abstract|native|default)\s+)*(?!class\b|interface\b|enum\b|record\b)[\w<>?,.\[\] ]+\s+(\w+)\s*\(/
-        def (included, excluded) = inventorySources.files.sort { it.path }.collect { [it, it.readLines('UTF-8')] }
-                .split { File file, List<String> lines -> lines.any { line -> inventoryPackages.any { line.startsWith("package $it;") } } }
-        int missing = 0
-        included.each { File file, List<String> lines ->
-            lines.eachWithIndex { line, i ->
-                def match = line =~ declaration
-                if (!match.find()) return
-                // CLIMB OVER BLANK LINES AND ANNOTATIONS TO THE TEXT ABOVE THE DECLARATION
-                int previous = i - 1
-                boolean override = false
-                while (previous >= 0 && (lines[previous].trim().isEmpty() || lines[previous].trim().startsWith('@'))) {
-                    override |= lines[previous--].trim().startsWith('@Override')
+        def compiler = ToolProvider.systemJavaCompiler
+        def manager = compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8)
+        def sources = inventorySources.files.sort { it.path }
+        def javac = compiler.getTask(null, manager, null, ['-proc:none'], null, manager.getJavaFileObjectsFromFiles(sources)) as JavacTask
+        def docs = DocTrees.instance(javac)
+        def candidates = []
+        javac.parse().each { CompilationUnitTree unit ->
+            def file = inventoryRoot.relativize(Path.of(unit.sourceFile.toUri())).toString().replace('\\', '/')
+            def api = file.startsWith('src/main/java/') && inventoryPackages.contains(unit.packageName?.toString())
+            new TreePathScanner<Void, Void>() {
+                // DECLARED ACCESS: INTERFACE AND ANNOTATION MEMBERS ARE PUBLIC UNLESS PRIVATE, ENUM CONSTRUCTORS ARE PRIVATE
+                String access(TreePath path) {
+                    def flags = path.leaf.modifiers.flags
+                    def owner = path.parentPath.leaf instanceof ClassTree ? path.parentPath.leaf.kind : null
+                    if (flags.contains(Modifier.PUBLIC)) return 'public'
+                    if (flags.contains(Modifier.PROTECTED)) return 'protected'
+                    if (flags.contains(Modifier.PRIVATE)) return 'private'
+                    if (owner in [Tree.Kind.INTERFACE, Tree.Kind.ANNOTATION_TYPE]) return 'public'
+                    return owner == Tree.Kind.ENUM && path.leaf instanceof MethodTree && path.leaf.name.contentEquals('<init>') ? 'private' : 'package-private'
                 }
-                // A COMMENT ENDING THERE DOCUMENTS IT WHEN ITS OPENER IS /**; MIME PATTERNS INSIDE JAVADOC ARE ORDINARY TEXT.
-                boolean documented = previous >= 0 && lines[previous].trim().endsWith('*/') &&
-                        (previous..0).collect { lines[it].stripLeading() }.find { it.startsWith('/*') }?.startsWith('/**')
-                if (override || documented) return
-                logger.lifecycle(inventoryRoot.relativize(file.toPath()).toString().replace('\\', '/') + ":${i + 1}:${match.group(1)}")
-                missing++
-            }
+                // REACHABLE FROM OUTSIDE ITS PACKAGE: EVERY ENCLOSING TYPE IS PUBLIC OR PROTECTED, NONE LOCAL OR ANONYMOUS
+                boolean exported(TreePath path) {
+                    def owner = path.parentPath
+                    while (owner.leaf instanceof ClassTree) {
+                        if (!(access(owner) in ['public', 'protected'])) return false
+                        owner = owner.parentPath
+                    }
+                    return owner.leaf instanceof CompilationUnitTree
+                }
+                void check(String kind, String name, boolean method) {
+                    def path = currentPath
+                    def doc = docs.getDocCommentTree(path)
+                    def access = access(path)
+                    def line = unit.lineMap.getLineNumber(docs.sourcePositions.getStartPosition(unit, path.leaf))
+                    if (doc != null && access in ['private', 'package-private'])
+                        candidates << "$file:$line: Javadoc on the $access $kind $name"
+                    if (doc != null && doc.fullBody.isEmpty())
+                        candidates << "$file:$line: Javadoc without a description on the $kind $name"
+                    if (doc == null && method && api && access == 'public' && exported(path)
+                            && !path.leaf.modifiers.annotations.any { it.annotationType.toString() in ['Override', 'java.lang.Override'] })
+                        candidates << "$file:$line: No Javadoc on the public method $name"
+                }
+                @Override
+                Void visitClass(ClassTree node, Void unused) {
+                    check(node.kind.name().toLowerCase().replace('_type', ''), node.simpleName.toString(), false)
+                    return super.visitClass(node, unused)
+                }
+                @Override
+                Void visitMethod(MethodTree node, Void unused) {
+                    def constructor = node.name.contentEquals('<init>')
+                    check(constructor ? 'constructor' : 'method', constructor ? currentPath.parentPath.leaf.simpleName.toString() : node.name.toString(), !constructor)
+                    return super.visitMethod(node, unused)
+                }
+                @Override
+                Void visitVariable(VariableTree node, Void unused) {
+                    if (currentPath.parentPath.leaf instanceof ClassTree) check('field', node.name.toString(), false)
+                    return super.visitVariable(node, unused)
+                }
+            }.scan(unit, null)
         }
-        logger.lifecycle("Javadoc inventory: $missing candidates; ${included.size()} included files; ${excluded.size()} excluded files.")
+        manager.close()
+        candidates.each { logger.lifecycle(it) }
+        logger.lifecycle("Javadoc inventory: ${candidates.size()} candidates in ${sources.size()} files.")
     }
 }
 

@@ -14,11 +14,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-/**
- * A parsed SVG document ready to rasterize: resolves the intrinsic size and {@code viewBox}, builds every gradient
- * up front (so {@code url(#id)} resolves in any document order) and walks the element tree per render, deriving
- * {@link RenderState} down the hierarchy into a {@link SvgRasterizer}; non-rendered containers are skipped.
- */
+// A PARSED SVG DOCUMENT READY TO RASTERIZE: RESOLVES THE INTRINSIC SIZE AND viewBox, BUILDS EVERY GRADIENT UP FRONT (SO
+// url(#id) RESOLVES IN ANY DOCUMENT ORDER) AND WALKS THE ELEMENT TREE PER RENDER, DERIVING RenderState DOWN THE
+// HIERARCHY INTO A SvgRasterizer, SKIPPING NON-RENDERED CONTAINERS
 final class SvgDocument {
     // SVG FALLBACK INTRINSIC SIZE WHEN NEITHER width/height NOR viewBox GIVE ONE
     private static final double DEFAULT_W = 300, DEFAULT_H = 150;
@@ -82,9 +80,7 @@ final class SvgDocument {
         this.collectGradients(root);
     }
 
-    // ==========================================================================
     // INTERNAL API
-    // ==========================================================================
     double intrinsicWidth() { return this.intrinsicW; }
     double intrinsicHeight() { return this.intrinsicH; }
 
@@ -97,9 +93,7 @@ final class SvgDocument {
         for (final SvgNode child: this.root.children()) this.renderNode(child, base, out, 1);
     }
 
-    // ==========================================================================
     // HELPERS
-    // ==========================================================================
     private Affine viewTransform(final int outW, final int outH) {
         if (this.hasViewBox) {
             final double sx = outW / this.vbW, sy = outH / this.vbH;
@@ -248,9 +242,7 @@ final class SvgDocument {
         return new SvgPaint.Linear(x1, y1, x2, y2, userSpace, gt, offs, cols);
     }
 
-    // ==========================================================================
     // UTILITY
-    // ==========================================================================
     private static boolean hidden(final SvgNode node) {
         final String display = node.attr("display");
         return display != null && display.trim().equalsIgnoreCase("none");

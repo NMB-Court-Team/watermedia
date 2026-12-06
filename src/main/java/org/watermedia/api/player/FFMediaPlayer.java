@@ -200,9 +200,7 @@ public final class FFMediaPlayer extends MediaPlayer {
         this.arm();
     }
 
-    // ==========================================================================
     // PUBLIC API
-    // ==========================================================================
 
     @Override
     public void release() {
@@ -406,9 +404,7 @@ public final class FFMediaPlayer extends MediaPlayer {
         return decoder != null && decoder.hardware();
     }
 
-    // ==========================================================================
     // INTERNAL API
-    // ==========================================================================
 
     // LAUNCHES A LIFECYCLE RUN, ABORTING THE ONE IN FLIGHT. THE PAUSE INTENT AND THE INITIAL SEEK TRAVEL
     // WITH THE RUN (THE CLOCK IS RESET BY IT); THE THREAD STARTS UNDER THE LOCK SO release() ALWAYS JOINS IT
@@ -457,9 +453,7 @@ public final class FFMediaPlayer extends MediaPlayer {
     @Override
     void guide(final long ms) { this.guideMs = ms; }
 
-    // ==========================================================================
     // HELPERS
-    // ==========================================================================
 
     // FREES THE ROTATING PLANE POOL. PAGE-ALIGNED BUFFERS (memAlignedAlloc, FOR ZERO-COPY VULKAN IMPORT) ARE
     // NOT GC-MANAGED AND MUST BE FREED EXPLICITLY; allocateDirect SETS ARE LEFT TO THE GC.

@@ -31,6 +31,7 @@ import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.CodeSource;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -525,6 +526,7 @@ public final class CodecsAPI extends WaterMedia.Module {
             final var customPath = WaterMediaConfig.codecs.ffmpeg.customPath;
             final String configPath = customPath != null && !customPath.toString().isBlank() ? customPath.toAbsolutePath().toString() : null;
             if (installed == null && configPath == null) throw new IllegalStateException(DataTool.errCode(WaterMedia.ERR_CODECS_FFMPEG_BINARIES) + "Failed to start FFMPEG due to unavailable verified binaries");
+
             final Ffmpeg ffmpeg = Backend.get();
             if (ffmpeg == null) throw new IllegalStateException(DataTool.errCode(WaterMedia.ERR_CODECS_FFMPEG_BACKEND) + "Failed to start FFMPEG due to unavailable bindings");
             ffmpeg.boot(installed == null ? null : installed.toAbsolutePath().toString(), configPath);

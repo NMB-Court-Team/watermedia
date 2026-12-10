@@ -3,6 +3,7 @@
   - The other mod's `org.bytedeco` classes used to answer for WaterMedia, so the natives failed to start with `(wm_err:4593)`
   - WaterMedia now carries its FFmpeg 9.0.3 as a resource of its own jar and loads it in a private class loader, so both FFmpeg builds work side by side
   - The other mod keeps recording and exporting with its own FFmpeg, untouched
+  - Flashback no longer has to be removed: the 3.0.4 `breaks` entry of `fabric.mod.json` is gone
 - 🐛 Fixed the game refusing to start when the class path holds another mod's `org.bytedeco` before WaterMedia
 - 🛠️ Vulkan decoding moved to the shared software path: frames of every accelerator come down to RAM and upload through the engine's planes, so the Vulkan engine no longer imports FFmpeg surfaces
 - ⚙️ NEW: `PlayerAPI.headlessSfxEngine()` and `HeadlessSFXEngine` record the PCM a player pushes, for headless checks

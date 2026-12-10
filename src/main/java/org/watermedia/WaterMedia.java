@@ -540,8 +540,9 @@ public final class WaterMedia {
     public static final int ERR_CODECS_SNIFF_NULL_SOURCE = 4018;
     public static final int ERR_CODECS_FFMPEG_BINARIES = 4019;
     public static final int ERR_CODECS_FFMPEG_LOG = 4020;
-    public static final int ERR_CODECS_FFMPEG_BACKEND = 4021;
+    public static final int ERR_CODECS_FFMPEG_BACKEND = 4023;
     public static final int ERR_CODECS_FFMPEG_ENCODER = 4022;
+    public static final int ERR_CODECS_FFMPEG_FOREIGN = 4021;
 
     // THE ISOLATED FFMPEG SIDE: THE BINDING ARCHIVE, ITS MANIFEST AND THE NATIVES IT PROVISIONS
     public static final int ERR_BACKEND_MANIFEST = 4030;

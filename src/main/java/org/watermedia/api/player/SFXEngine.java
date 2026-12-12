@@ -142,17 +142,24 @@ public abstract sealed class SFXEngine permits ALEngine, JSEngine, HeadlessSFXEn
     abstract boolean apply(final SampleType type, final int channels, final int sampleRate);
 
     // QUEUES PCM IN THE LAST format(), READING [position, limit) WITHOUT MOVING position: FALSE WHEN FULL (RETRY LATER),
-    // UNCONFIGURED OR RELEASED. A HEAP, EMPTY OR FRAME-MISALIGNED CHUNK IS A CALLER BUG ON EVERY BACKEND
+    // UNCONFIGURED OR RELEASED. A HEAP, EMPTY OR FRAME-MISALIGNED CHUNK IS A CALLER BUG ON EVERY BACKEND. THE CHUNK REACHES
+    // THE PCM TAP WITH AN UNKNOWN MEDIA POSITION
     final boolean upload(final ByteBuffer data) {
+        return this.upload(data, PcmTap.UNKNOWN_POSITION);
+    }
+
+    // SAME AS upload(ByteBuffer), AND positionMillis IS THE MEDIA POSITION OF THE CHUNK'S FIRST SAMPLE THAT THE PCM TAP
+    // RECEIVES; PcmTap.UNKNOWN_POSITION WHEN THE CALLER DOES NOT KNOW IT
+    final boolean upload(final ByteBuffer data, final long positionMillis) {
         final SampleType type = this.sampleType;
         if (this.released || type == null) return false;
         if (!data.isDirect() || !data.hasRemaining() || data.remaining() % (this.channels * type.bytes()) != 0)
             throw new IllegalArgumentException(DataTool.errCode(WaterMedia.ERR_SFX_AUDIO_DATA) + "Failed to upload the audio due to invalid data, it must be direct, nonempty and sample-frame aligned");
-        return this.push(data);
+        return this.push(data, positionMillis);
     }
 
-    // BACKEND UPLOAD OF A CHUNK THE BASE ALREADY VALIDATED (SEE upload)
-    abstract boolean push(final ByteBuffer data);
+    // BACKEND UPLOAD OF A CHUNK THE BASE ALREADY VALIDATED (SEE upload), WITH THE MEDIA POSITION OF ITS FIRST SAMPLE
+    abstract boolean push(final ByteBuffer data, final long positionMillis);
 
     // DROPS QUEUED AUDIO THAT HAS NOT PLAYED (SEEKS, QUALITY SWITCHES); PLAYBACK STOPS UNTIL THE NEXT upload + play
     abstract void flush();

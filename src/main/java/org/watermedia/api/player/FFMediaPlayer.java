@@ -606,7 +606,7 @@ public final class FFMediaPlayer extends MediaPlayer {
             }
 
             // ENGINE FULL: ITS BUFFER POOL IS THE BACKPRESSURE; STOP UNTIL IT FREES SLOTS
-            if (!this.sfx.upload(audioData)) {
+            if (!this.sfx.upload(audioData, framePtsMs)) {
                 // RE-ASSERT PLAY EVEN ON FAILURE: A STALE MAINTENANCE pause() RACING A RESUME WOULD
                 // OTHERWISE DEADLOCK: A PAUSED ENGINE NEVER FREES BUFFERS, SO UPLOADS FAIL FOREVER
                 if (!this.clock.pauseRequested()) this.sfx.play();

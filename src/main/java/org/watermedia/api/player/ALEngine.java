@@ -39,6 +39,10 @@ public final class ALEngine extends SFXEngine {
     private final SampleType[] supportedTypes;
     private final ChannelSupport[] supportedChannels;
 
+    // PCM OBSERVER, SEE pcmTap(PcmTap). A FAULTY TAP IS LOGGED ONCE AND NEVER BREAKS PLAYBACK
+    private volatile PcmTap tap;
+    private volatile boolean tapFailureLogged;
+
     private final int bufferCount;
     private final boolean latencySupported;
     private final boolean spatial;
@@ -153,6 +157,36 @@ public final class ALEngine extends SFXEngine {
         return this.primary.buffers.clone();
     }
 
+    /**
+     * Installs this engine's PCM observer, or clears it with {@code null}.
+     * <p>
+     * The tap sees every chunk this engine queues, on the thread that feeds the engine, so engines
+     * observed at the same time stay distinguishable. Each chunk carries the media position its uploader
+     * gave it, see {@link PcmTap#onPcm}.
+     */
+    public void pcmTap(final PcmTap value) {
+        this.tap = value;
+    }
+
+    /** Returns the installed PCM observer, or {@code null}. */
+    public PcmTap pcmTap() {
+        return this.tap;
+    }
+
+    /**
+     * Returns how many milliseconds of queued PCM have not been played yet.
+     * <p>
+     * Callers compute the audible position of streamed content by subtracting this from the total
+     * amount queued so far. The value advances continuously with the playhead rather than in
+     * whole chunks. A paused engine keeps reporting the buffered amount; a stopped or released
+     * engine reports {@code 0}.
+     *
+     * @throws IllegalStateException when the calling thread does not have this engine's OpenAL context current
+     */
+    public long pendingMillis() {
+        return this.pendingMs();
+    }
+
     // INTERNAL API
 
     @Override
@@ -174,7 +208,7 @@ public final class ALEngine extends SFXEngine {
     }
 
     @Override
-    synchronized boolean push(final ByteBuffer data) {
+    synchronized boolean push(final ByteBuffer data, final long positionMillis) {
         if (this.source == 0) return false;
         this.requireContext();
         AL10.alGetError();
@@ -229,6 +263,17 @@ public final class ALEngine extends SFXEngine {
             kept.clear();
             kept.put(data.duplicate());
             kept.flip();
+        }
+        final PcmTap listener = this.tap;
+        if (listener != null) {
+            try {
+                listener.onPcm(PcmTap.view(data), this.channels, this.sampleRate, this.sampleType, positionMillis);
+            } catch (final RuntimeException | Error failure) {
+                if (!this.tapFailureLogged) {
+                    this.tapFailureLogged = true;
+                    WaterMedia.LOGGER.error(DataTool.errCode(WaterMedia.ERR_AL_PCM_TAP) + "Failed to notify the PCM tap; further tap failures are not logged", failure);
+                }
+            }
         }
         this.queuedCount++;
         this.totalQueuedUs += durationUs;
@@ -660,7 +705,7 @@ public final class ALEngine extends SFXEngine {
         /** Last applied spatial state, or {@code null} for a dry listener-relative source. */
         public SpatialAudio spatialAudio() { return this.spatialAudio; }
 
-        /** Applies a host sound-thread update (null clears spatial effects) with the engine's OpenAL context current; false when released. */
+        /** Applies a host sound-thread update (null clears spatial effects) with the engine's OpenAL context current; false for a non-spatial engine or once released. */
         public boolean spatialAudio(final SpatialAudio audio) {
             final ALEngine engine = ALEngine.this;
             synchronized (engine) {

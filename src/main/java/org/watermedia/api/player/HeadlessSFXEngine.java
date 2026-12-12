@@ -14,8 +14,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * {@link #channels()}, {@link #sampleRate()}). It needs no device but, like every engine and media
  * player, it only exists on a client.
  * <p>
- * Every counters is {@code volatile} because the player's lifecycle thread writes them while another
- * thread may read them.
+ * The counters are atomic and the state flags {@code volatile} because the player's lifecycle thread writes
+ * them while another thread may read them.
  */
 public final class HeadlessSFXEngine extends SFXEngine {
     private static final ChannelSupport[] CHANNELS = {
@@ -75,7 +75,7 @@ public final class HeadlessSFXEngine extends SFXEngine {
     }
 
     @Override
-    boolean push(final ByteBuffer data) {
+    boolean push(final ByteBuffer data, final long positionMillis) {
         final ByteBuffer copy = ByteBuffer.allocate(data.remaining());
         copy.put(data.duplicate()).flip();
         this.lastUpload = copy;

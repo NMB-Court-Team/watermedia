@@ -183,6 +183,7 @@ public final class WaterMedia {
     public static final int ERR_AL_CHECK_ERROR = 1007;
     public static final int ERR_AL_GEN_SOURCE = 1008;
     public static final int ERR_AL_MIX_NULL_MIX = 1009;
+    public static final int ERR_AL_PCM_TAP = 1010;
     // FFMediaPlayer 1020-1049
     public static final int ERR_FFPLAYER_RELEASE_CALLBACK = 1020;
     public static final int ERR_FFPLAYER_NULL_TRACK = 1021;

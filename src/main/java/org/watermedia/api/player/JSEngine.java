@@ -109,7 +109,7 @@ public final class JSEngine extends SFXEngine {
     }
 
     @Override
-    synchronized boolean push(final ByteBuffer data) {
+    synchronized boolean push(final ByteBuffer data, final long positionMillis) {
         if (this.line == null) return false; // A RELEASE CLOSED THE LINE AFTER THE BASE LET THIS CALL THROUGH
         final int len = data.remaining();
         // A CHUNK LARGER THAN THE LINE BUFFER COULD NEVER PASS available(): REOPEN WITH ROOM FOR TWO, ONCE PER JUMP, DROPPING WHAT
